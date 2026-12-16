@@ -1,5 +1,5 @@
-# Локальное окружение: включается профилем local (COMPOSE_PROFILES=local в .env).
-# Значения S3_* берутся из .env — те же ключи, что и для Object Storage в проде.
+# Локальное окружение: включается профилем local (COMPOSE_PROFILES=local в .env.$ENV).
+# Значения S3_* берутся из .env.$ENV — те же ключи, что и для Object Storage в проде.
 services:
   transcoder:
     depends_on:
@@ -32,7 +32,7 @@ services:
     ports:
       - "127.0.0.1:8333:8333" # S3 API
       - "127.0.0.1:9333:9333" # веб-UI master
-      - "127.0.0.1:8888:8888" # веб-UI filer — браузер файлов (/buckets/tracks/...)
+      - "127.0.0.1:8888:8888" # веб-UI filer — браузер файлов (/buckets/audios/...)
 
 volumes:
   seaweeddata:

@@ -1,4 +1,4 @@
-module github.com/mxbillx/wsync
+module github.com/mxbillx/audio-approve
 
 go 1.27.5
 

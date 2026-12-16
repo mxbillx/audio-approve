@@ -9,14 +9,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mxbillx/wsync/pkg/events"
-	"github.com/mxbillx/wsync/services/transcoder/internal/audio_cutter"
-	"github.com/mxbillx/wsync/services/transcoder/internal/audio_security"
-	"github.com/mxbillx/wsync/services/transcoder/internal/config"
-	"github.com/mxbillx/wsync/services/transcoder/internal/core/workers"
-	"github.com/mxbillx/wsync/services/transcoder/internal/lufs_checker"
-	"github.com/mxbillx/wsync/services/transcoder/internal/storage"
-	"github.com/mxbillx/wsync/services/transcoder/internal/upload"
+	"github.com/mxbillx/audio-approve/pkg/nats/audio"
+	"github.com/mxbillx/audio-approve/pkg/storage"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_cutter"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_security"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/core/config"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/core/workers"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/lufs_checker"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/upload"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -36,20 +36,12 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	validator, err := audio_security.NewValidator(cfg.UploadSecret)
+	validator, err := audio_security.NewValidator(cfg.UploadToken)
 	if err != nil {
 		return err
 	}
 
-	s3Client, err := storage.New(ctx, storage.Config{
-		Endpoint:         cfg.S3.Endpoint,
-		AccessKey:        cfg.S3.AccessKey,
-		SecretKey:        cfg.S3.SecretKey,
-		Bucket:           cfg.S3.Bucket,
-		Region:           cfg.S3.Region,
-		UseSSL:           cfg.S3.UseSSL,
-		AutoCreateBucket: cfg.S3.AutoCreateBucket,
-	})
+	s3Client, err := storage.New(ctx, cfg.S3)
 	if err != nil {
 		return err
 	}
@@ -59,14 +51,14 @@ func run() error {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	pub, err := events.Connect(cfg.NATS.URL, cfg.NATS.Token, cfg.NATS.Subject)
+	pub, err := audio.Connect(cfg.NATS.URL, cfg.NATS.Token)
 	if err != nil {
 		return fmt.Errorf("connect nats: %w", err)
 	}
 	defer pub.Close()
 
 	// Пул переживает HTTP-запросы: при остановке дожидается уже взятых задач.
-	pool, err := workers.New(cfg.TranscoderWorkers, pub.JetStream(), cfg.NATS.JobsSubject,
+	pool, err := workers.New(cfg.Workers, pub.JetStream(), audio.JobsSubject,
 		pub, lufs_checker.NewChecker(), audio_cutter.NewCutter(), s3Client)
 	if err != nil {
 		return fmt.Errorf("create worker pool: %w", err)
@@ -76,14 +68,14 @@ func run() error {
 	upload.NewHandler(validator, pool).Register(mux)
 
 	srv := &http.Server{
-		Addr:              cfg.TranscoderAddr(),
+		Addr:              cfg.Addr(),
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("listening on %s", cfg.TranscoderAddr())
+		log.Printf("listening on %s", cfg.Addr())
 		errCh <- srv.ListenAndServe()
 	}()
 
@@ -97,7 +89,7 @@ func run() error {
 
 	// Порядок остановки важен: сначала HTTP (новые задачи не приходят),
 	// затем pool.Stop() — дорабатывающие воркеры публикуют события, и
-	// только потом pub.Close() (Drain) — иначе WaveReady уйдёт в закрытый
+	// только потом pub.Close() (Drain) — иначе audio.Ready уйдёт в закрытый
 	// NATS. Выполняется в порядке defer (LIFO): srv.Shutdown -> pool.Stop
 	// -> pub.Close.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)

@@ -1,5 +1,5 @@
 // Package uuidv7 — генерация UUID версии 7 (timestamp-упорядоченные).
-// Единая точка создания id: токены, префиксы треков в S3.
+// Единая точка создания id: токены, префиксы аудио в S3.
 package uuidv7
 
 import "github.com/google/uuid"

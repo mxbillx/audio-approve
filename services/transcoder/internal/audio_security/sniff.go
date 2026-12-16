@@ -22,6 +22,7 @@ var (
 		"aac":  true, // сырой aac-поток (adts)
 		"adts": true,
 		"mov":  true, // m4a-файлы из GarageBand/Logic начинаются с mov
+		"aiff": true, // AIFF/AIFC (Logic Pro, Ableton)
 	}
 
 	allowedAudioCodecs = map[string]bool{
@@ -35,9 +36,11 @@ var (
 		"pcm_s24le": true,
 		"pcm_s32le": true,
 		"pcm_f32le": true,
-		"pcm_s16be": true,
-		"pcm_s24be": true,
-	}
+			"pcm_s16be": true,
+			"pcm_s24be": true,
+			"pcm_s32be": true, // AIFC 32-bit
+			"pcm_f32be": true, // AIFC float32
+		}
 
 	// Под видом аудио иногда кладут плейлисты: ffmpeg по ним ходит по
 	// URL'ам (в т.ч. на localhost) — классический SSRF. Запрещаем до
@@ -68,6 +71,9 @@ func sniff(head []byte) bool {
 	switch {
 	// WAV: RIFF....WAVE
 	case bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WAVE")):
+		return true
+	// AIFF/AIFC: FORM....AIFF|AIFC
+	case bytes.Equal(head[:4], []byte("FORM")) && (bytes.Equal(head[8:12], []byte("AIFF")) || bytes.Equal(head[8:12], []byte("AIFC"))):
 		return true
 	// FLAC
 	case bytes.Equal(head[:4], []byte("fLaC")):

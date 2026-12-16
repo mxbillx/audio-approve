@@ -1,0 +1,38 @@
+version: '3'
+
+vars:
+  # По умолчанию dev. Для прода запускаем: task up ENV=prod
+  ENV: '{{.ENV | default "dev"}}'
+  ENV_FILE: '.env.{{.ENV}}.enc'
+  RUN_COMPOSE: 'sops exec-env {{.ENV_FILE}} "docker compose"'
+
+tasks:
+  up:
+    desc: Сборка и запуск контейнеров в фоне
+    cmds:
+      - '{{.RUN_COMPOSE}} up -d --build'
+
+  down:
+    desc: Остановка и удаление контейнеров
+    cmds:
+      - '{{.RUN_COMPOSE}} down'
+
+  logs:
+    desc: Просмотр логов в реальном времени
+    cmds:
+      - '{{.RUN_COMPOSE}} logs -f'
+
+  restart:
+    desc: Перезапуск transcoder (подхватит обновлённые переменные, если пересоздать)
+    cmds:
+      - '{{.RUN_COMPOSE}} up -d --no-deps --force-recreate transcoder'
+
+  ps:
+    desc: Статус контейнеров
+    cmds:
+      - '{{.RUN_COMPOSE}} ps'
+
+  edit:
+    desc: Открыть и отредактировать зашифрованный конфиг окружения
+    cmds:
+      - 'sops {{.ENV_FILE}}'

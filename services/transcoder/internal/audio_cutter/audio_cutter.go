@@ -1,5 +1,5 @@
 // Package audio_cutter нарезает проверенный аудиофайл (AudioMeta из
-// internal/audio_security) в fMP4 HLS во временную директорию.
+// pkg/nats/audio) в fMP4 HLS во временную директорию.
 // Выгрузку результатов в S3 выполняет вызывающий код: он же удаляет
 // CutResult.WorkDir после успешной выгрузки.
 package audio_cutter
@@ -17,7 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/mxbillx/wsync/services/transcoder/internal/audio_security"
+	"github.com/mxbillx/audio-approve/pkg/nats/audio"
 )
 
 const (
@@ -114,7 +114,7 @@ func NewCutter() *Cutter { return &Cutter{} }
 // Cut нарезает meta.FilePath в /tmp/hls/<uuid>/ и возвращает список файлов.
 // При любой ошибке (ffmpeg, сканирование, пустые артефакты) workDir
 // удаляется перед возвратом ошибки.
-func (c *Cutter) Cut(ctx context.Context, meta *audio_security.AudioMeta) (*CutResult, error) {
+func (c *Cutter) Cut(ctx context.Context, meta *audio.AudioMeta) (*CutResult, error) {
 	if meta == nil || meta.FilePath == "" {
 		return nil, errors.New("audio meta is empty")
 	}
@@ -151,7 +151,7 @@ func (c *Cutter) runFFmpeg(ctx context.Context, src, workDir string) error {
 		// Один поток на воркер: два воркера не должны драться за CPU.
 		"-threads", "1",
 		"-c:a", "aac",
-		"-b:a", "256k",
+		"-b:a", "320k",
 		"-ar", "48000",
 		"-ac", "2",
 		"-f", "hls",

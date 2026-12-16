@@ -11,11 +11,11 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/mxbillx/audio-approve/pkg/nats/audio"
 )
 
 const (
-	// jobsStream — стрим очереди задач на нарезку.
-	jobsStream = "WAVE_JOBS"
 	// streamMaxAge — сколько невзятая задача живёт в стриме (MaxAge).
 	// Используется и для очистки временных каталогов при старте пула:
 	// задача старше этого срока мертва, её временные файлы — тоже.
@@ -27,7 +27,7 @@ const (
 	ackWait = 5 * time.Minute
 	// maxDeliver — потолок доставок одного сообщения: воркер, упавший
 	// по OOM/SIGKILL на битом файле, не должен зациклить ределивери.
-	// Дальше сообщение глушится, а wave.failed шлёт watcher advisory.
+	// Дальше сообщение глушится, а audio.failed шлёт watcher advisory.
 	maxDeliver = 2
 	// maxMsgs — жёсткий потолок размера очереди: защита диска от
 	// переполнения при недоступных воркерах. Излишек отбрасывается
@@ -47,7 +47,7 @@ const (
 // создании, и при обновлении, чтобы конфигурация не расходилась.
 func streamConfig(subject string) jetstream.StreamConfig {
 	return jetstream.StreamConfig{
-		Name:      jobsStream,
+		Name:      audio.JobsStream,
 		Subjects:  []string{subject},
 		Storage:   jetstream.FileStorage,
 		Retention: jetstream.WorkQueuePolicy,
@@ -77,27 +77,27 @@ func consumerConfig() jetstream.ConsumerConfig {
 func ensureJobsStream(ctx context.Context, js jetstream.JetStream, subject string) error {
 	cfg := streamConfig(subject)
 	// Stream возвращает ошибки ErrStreamNotFound, если стрима нет.
-	strm, err := js.Stream(ctx, jobsStream)
+	strm, err := js.Stream(ctx, audio.JobsStream)
 	switch {
 	case errors.Is(err, jetstream.ErrStreamNotFound):
 		if _, err := js.CreateStream(ctx, cfg); err != nil {
-			return fmt.Errorf("add stream %s: %w", jobsStream, err)
+			return fmt.Errorf("add stream %s: %w", audio.JobsStream, err)
 		}
 		return nil
 	case err != nil:
-		return fmt.Errorf("stream info %s: %w", jobsStream, err)
+		return fmt.Errorf("stream info %s: %w", audio.JobsStream, err)
 	case strm.CachedInfo().Config.Retention != cfg.Retention:
 		// Старый стрим с другой политикой хранения: удалить и создать заново.
-		if err := js.DeleteStream(ctx, jobsStream); err != nil {
-			return fmt.Errorf("delete stream %s: %w", jobsStream, err)
+		if err := js.DeleteStream(ctx, audio.JobsStream); err != nil {
+			return fmt.Errorf("delete stream %s: %w", audio.JobsStream, err)
 		}
 		if _, err := js.CreateStream(ctx, cfg); err != nil {
-			return fmt.Errorf("recreate stream %s: %w", jobsStream, err)
+			return fmt.Errorf("recreate stream %s: %w", audio.JobsStream, err)
 		}
 		return nil
 	}
 	if _, err := js.UpdateStream(ctx, cfg); err != nil {
-		return fmt.Errorf("update stream %s: %w", jobsStream, err)
+		return fmt.Errorf("update stream %s: %w", audio.JobsStream, err)
 	}
 	return nil
 }
@@ -107,10 +107,10 @@ func ensureJobsStream(ctx context.Context, js jetstream.JetStream, subject strin
 func ensureConsumer(ctx context.Context, js jetstream.JetStream) (jetstream.Consumer, error) {
 	cfg := consumerConfig()
 	// Consumer возвращает ErrConsumerNotFound, если консьюмера нет.
-	_, err := js.Consumer(ctx, jobsStream, jobsDurable)
+	_, err := js.Consumer(ctx, audio.JobsStream, jobsDurable)
 	switch {
 	case errors.Is(err, jetstream.ErrConsumerNotFound):
-		cons, err := js.CreateConsumer(ctx, jobsStream, cfg)
+		cons, err := js.CreateConsumer(ctx, audio.JobsStream, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("add consumer %s: %w", jobsDurable, err)
 		}
@@ -118,7 +118,7 @@ func ensureConsumer(ctx context.Context, js jetstream.JetStream) (jetstream.Cons
 	case err != nil:
 		return nil, fmt.Errorf("consumer info %s: %w", jobsDurable, err)
 	}
-	cons, err := js.UpdateConsumer(ctx, jobsStream, cfg)
+	cons, err := js.UpdateConsumer(ctx, audio.JobsStream, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("update consumer %s: %w", jobsDurable, err)
 	}
@@ -129,7 +129,7 @@ func ensureConsumer(ctx context.Context, js jetstream.JetStream) (jetstream.Cons
 // стрим забит лимитами или NATS не ответил (можно повторить позже),
 // ErrPublishFailed — прочий сбой публикации; ErrPoolStopped сюда не
 // попадает — это состояние Pool.Submit, а не очереди.
-func enqueue(ctx context.Context, js jetstream.JetStream, subject string, j Job) error {
+func enqueue(ctx context.Context, js jetstream.JetStream, subject string, j audio.Job) error {
 	data, err := json.Marshal(j)
 	if err != nil {
 		return fmt.Errorf("%w: marshal job: %v", ErrPublishFailed, err)

@@ -1,5 +1,9 @@
-# Локальная разработка.
+# Рабочие env-файлы (шаблон — .env.example; шифрование — sops).
+# Если шифруешь .env.dev/.env.prod через sops in-place и хочешь коммитить
+# зашифрованные версии — убери их из ignore.
 .env
+.env.dev
+.env.prod
 bin/
 *.log
 .DS_Store

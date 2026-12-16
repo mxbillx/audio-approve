@@ -11,14 +11,15 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/mxbillx/wsync/services/transcoder/internal/audio_security"
-	"github.com/mxbillx/wsync/services/transcoder/internal/core/workers"
+	"github.com/mxbillx/audio-approve/pkg/nats/audio"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_security"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/core/workers"
 )
 
 // retryAfterSeconds — сколько секунд клиенту подождать до повтора при 429.
 const retryAfterSeconds = "5"
 
-// Handler обрабатывает загрузку трека. Все зависимости создаются один раз.
+// Handler обрабатывает загрузку аудио. Все зависимости создаются один раз.
 type Handler struct {
 	validator *audio_security.Validator
 	pool      *workers.Pool
@@ -34,10 +35,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /upload", h.handle)
 }
 
-// acceptedResponse — тело ответа 202: wave принят в обработку.
+// acceptedResponse — тело ответа 202: аудио принят в обработку.
 type acceptedResponse struct {
-	StackID string `json:"stack_id"`
-	WaveID  string `json:"wave_id"`
+	RoomID  string `json:"room_id"`
+	AudioID string `json:"audio_id"`
 	UserID  string `json:"user_id"`
 	Status  string `json:"status"`
 }
@@ -46,13 +47,13 @@ type acceptedResponse struct {
 // в воркере и переживает HTTP-запрос, поэтому контекст запроса не годится —
 // используем Background и свой таймаут внутри воркера.
 func (h *Handler) handle(w http.ResponseWriter, r *http.Request) {
-	meta, vErr := h.validator.Inspect(context.Background(), r)
+	meta, vErr := h.validator.Inspect(context.Background(), w, r)
 	if vErr != nil {
 		respondError(w, vErr)
 		return
 	}
 
-	if err := h.pool.Submit(workers.Job{Meta: meta}); err != nil {
+	if err := h.pool.Submit(audio.Job{Meta: meta}); err != nil {
 		// Задача не принята, воркер файл не увидит — прибираемся здесь.
 		audio_security.CleanupDir(meta)
 		log.Printf("upload: submit rejected: %v", err)
@@ -70,8 +71,8 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(acceptedResponse{
-		StackID: meta.StackID,
-		WaveID:  meta.WaveID,
+		RoomID:  meta.RoomID,
+		AudioID: meta.AudioID,
 		UserID:  meta.UserID,
 		Status:  "processing",
 	})

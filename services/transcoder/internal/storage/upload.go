@@ -11,7 +11,8 @@ import (
 	"github.com/minio/minio-go/v7"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/mxbillx/wsync/services/transcoder/internal/audio_cutter"
+	pkgstorage "github.com/mxbillx/audio-approve/pkg/storage"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_cutter"
 )
 
 const (
@@ -24,10 +25,56 @@ const (
 	cleanupTimeout    = 10 * time.Second
 )
 
+// UploadHLS выгружает все файлы нарезки под prefix и возвращает
+// результат. Сначала параллельно заливаются медиа-сегменты, затем —
+// манифест: пока не залиты все чанки, плейлист в бакете появляться
+// не должен. При ошибке уже залитые объекты удаляются (best-effort).
+func UploadHLS(ctx context.Context, c *pkgstorage.Client, prefix string, cut *audio_cutter.CutResult) (UploadResult, error) {
+	if cut == nil || len(cut.Files) == 0 {
+		return UploadResult{}, fmt.Errorf("cut result is empty")
+	}
+	if prefix == "" {
+		return UploadResult{}, fmt.Errorf("prefix is empty")
+	}
+
+	var manifest *audio_cutter.OutputFile
+	var media []audio_cutter.OutputFile
+	for _, f := range cut.Files {
+		if f.IsManifest {
+			manifest = &f
+		} else {
+			media = append(media, f)
+		}
+	}
+	if manifest == nil {
+		return UploadResult{}, fmt.Errorf("manifest %q is missing in cut result", cut.ManifestName)
+	}
+
+	res := UploadResult{Prefix: prefix, TotalBytes: 0}
+	uploaded := make([]string, 0, len(cut.Files))
+
+	if err := uploadMedia(ctx, c, prefix, media, &uploaded); err != nil {
+		cleanup(ctx, c, uploaded)
+		return UploadResult{}, err
+	}
+
+	mKey := objectKey(prefix, manifest.Name)
+	if err := put(ctx, c, mKey, manifest, manifestCacheControl); err != nil {
+		cleanup(ctx, c, append(uploaded, mKey))
+		return UploadResult{}, fmt.Errorf("upload manifest: %w", err)
+	}
+	uploaded = append(uploaded, mKey)
+
+	res.ManifestKey = mKey
+	res.UploadedFiles = len(uploaded)
+	res.TotalBytes = cut.TotalBytes
+	return res, nil
+}
+
 // uploadMedia параллельно заливает медиа-файлы с ограничением
 // конкурентности. uploaded пополняется ключами успешно залитых
 // объектов — они удаляются при ошибке.
-func (c *Client) uploadMedia(ctx context.Context, prefix string, media []audio_cutter.OutputFile, uploaded *[]string) error {
+func uploadMedia(ctx context.Context, c *pkgstorage.Client, prefix string, media []audio_cutter.OutputFile, uploaded *[]string) error {
 	var mu sync.Mutex
 	g, ctx := errgroup.WithContext(ctx)
 	g.SetLimit(uploadConcurrency)
@@ -36,7 +83,7 @@ func (c *Client) uploadMedia(ctx context.Context, prefix string, media []audio_c
 		f := media[i] // копия: замыкание берёт её адрес
 		g.Go(func() error {
 			key := objectKey(prefix, f.Name)
-			if err := c.put(ctx, key, &f, mediaCacheControl); err != nil {
+			if err := put(ctx, c, key, &f, mediaCacheControl); err != nil {
 				return fmt.Errorf("upload %s: %w", f.Name, err)
 			}
 			mu.Lock()
@@ -49,14 +96,14 @@ func (c *Client) uploadMedia(ctx context.Context, prefix string, media []audio_c
 }
 
 // put заливает один файл с заданным CacheControl.
-func (c *Client) put(ctx context.Context, key string, f *audio_cutter.OutputFile, cacheControl string) error {
+func put(ctx context.Context, c *pkgstorage.Client, key string, f *audio_cutter.OutputFile, cacheControl string) error {
 	file, err := os.Open(f.FullPath)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", f.FullPath, err)
 	}
 	defer file.Close()
 
-	_, err = c.mc.PutObject(ctx, c.bucket, key, file, f.SizeBytes,
+	_, err = c.MC.PutObject(ctx, c.Bucket, key, file, f.SizeBytes,
 		minio.PutObjectOptions{
 			ContentType:  f.ContentType,
 			CacheControl: cacheControl,
@@ -70,37 +117,17 @@ func (c *Client) put(ctx context.Context, key string, f *audio_cutter.OutputFile
 // cleanup удаляет перечисленные объекты (best-effort, с коротким
 // отдельным таймаутом). Отменённый родительский контекст игнорируется:
 // очистка нужна именно после ошибки/отмены.
-func (c *Client) cleanup(ctx context.Context, keys []string) {
+func cleanup(ctx context.Context, c *pkgstorage.Client, keys []string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 
 	for _, key := range keys {
 		// best-effort: неудача не блокирует повторную загрузку
-		_ = c.mc.RemoveObject(ctx, c.bucket, key, minio.RemoveObjectOptions{})
+		_ = c.MC.RemoveObject(ctx, c.Bucket, key, minio.RemoveObjectOptions{})
 	}
 }
 
 // objectKey собирает ключ объекта из префикса и имени файла.
 func objectKey(prefix, name string) string {
 	return path.Join(prefix, name)
-}
-
-// waitBucket ждёт доступности S3 и существования бакета: локально MinIO
-// может стартовать позже app (depends_on без healthcheck).
-func waitBucket(ctx context.Context, mc *minio.Client, bucket string) (bool, error) {
-	const attempts = 15
-	for i := 0; ; i++ {
-		exists, err := mc.BucketExists(ctx, bucket)
-		if err == nil {
-			return exists, nil
-		}
-		if i >= attempts-1 {
-			return false, err
-		}
-		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-time.After(time.Second):
-		}
-	}
 }

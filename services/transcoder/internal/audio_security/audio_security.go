@@ -14,7 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/mxbillx/wsync/pkg/jwt"
+	"github.com/mxbillx/audio-approve/pkg/jwt"
+	"github.com/mxbillx/audio-approve/pkg/nats/audio"
 )
 
 // minFileSize — файлы меньше этого размера считаем пустышками.
@@ -22,68 +23,53 @@ const minFileSize = 1024 // 1 КБ
 
 // tmpDirPattern — каталог для временных файлов. Создаётся на каждую проверку,
 // удаляется вместе с файлом в Cleanup.
-const tmpDirPattern = "wavesync-upload-*"
+const tmpDirPattern = "audio-approve-upload-*"
 
 // Validator проверяет загрузки. Создаётся один раз на сервис.
 type Validator struct {
-	uploadSecret string
+	uploadToken string
 }
 
-// NewValidator возвращает Validator. Secret — ключ, которым подписаны
-// upload JWT (UPLOAD_SECRET из конфига).
-func NewValidator(uploadSecret string) (*Validator, error) {
-	if uploadSecret == "" {
-		return nil, errors.New("upload secret is required")
+// NewValidator возвращает Validator. Token — ключ, которым подписаны
+// upload JWT (UPLOAD_TOKEN из конфига).
+func NewValidator(uploadToken string) (*Validator, error) {
+	if uploadToken == "" {
+		return nil, errors.New("upload token is required")
 	}
-	return &Validator{uploadSecret: uploadSecret}, nil
+	return &Validator{uploadToken: uploadToken}, nil
 }
 
-// AudioMeta — проверенная метаинформация об аудиофайле.
-type AudioMeta struct {
-	// DurationSec — длительность трека в секундах (с дробной частью).
-	DurationSec float64
-	// FormatName — контейнер по версии ffprobe (например "mp3", "mov,mp4,m4a").
-	FormatName string
-	// AudioCodecs — кодеки всех аудиостримов (например ["flac"]).
-	AudioCodecs []string
-	// SizeBytes — фактический размер файла.
-	SizeBytes int64
-	// FilePath — путь к проверенному файлу на диске (имя — uuid, содержимое
-	// подтверждено ffprobe). Владелец файла — вызывающий: обязан удалить его
-	// после использования (см. Cleanup).
-	FilePath string
-
-	// Идентификаторы и квота из проверенного upload JWT. Нужны дальше по
-	// конвейеру (префикс S3, события), чтобы не разбирать токен повторно.
-	UserID         string
-	StackID        string
-	WaveID         string
-	MaxUploadBytes int64
-}
-
-// Inspect проверяет загрузку и возвращает метаданные и путь к безопасному
-// временному файлу. При любом отказе возвращает *ValidationError, файл на
-// диск при этом не попадает.
+// Inspect проверяет загрузку и возвращает метаданные (audio.AudioMeta) и
+// путь к безопасному временному файлу. При любом отказе возвращает
+// *ValidationError, файл на диск при этом не попадает.
 //
 // Вызывающий обязан удалить временный файл:
 //
-//	meta, vErr := v.Inspect(ctx, r)
+//	meta, vErr := v.Inspect(ctx, w, r)
 //	if vErr != nil { ... }
 //	defer os.RemoveAll(filepath.Dir(meta.FilePath)) // каталог целиком
-func (v *Validator) Inspect(ctx context.Context, r *http.Request) (*AudioMeta, *ValidationError) {
+func (v *Validator) Inspect(ctx context.Context, w http.ResponseWriter, r *http.Request) (*audio.AudioMeta, *ValidationError) {
 	// 1-2. Upload JWT из заголовка X-Upload-Token, проверка подписи.
 	token := r.Header.Get("X-Upload-Token")
 	if token == "" {
 		return nil, fail(CodeUnauthorized, "upload token is missing")
 	}
-	claims, err := jwt.ParseUploadToken(token, v.uploadSecret)
+	claims, err := jwt.ParseUploadToken(token, v.uploadToken)
 	if err != nil {
 		return nil, fail(CodeUnauthorized, "invalid upload token: %v", err)
 	}
 
-	// 3. Тело строго в пределах max_bytes: читаем на один байт больше лимита,
-	// переполнение означает отказ до сохранения на диск.
-	limited := io.LimitReader(r.Body, claims.MaxUploadBytes+1)
+	// 3. Заявленный размер проверяем до чтения: присланное Content-Length
+	// больше лимита — отказываем, не тратя ни байта на чтение.
+	if r.ContentLength > claims.MaxUploadBytes {
+		return nil, fail(CodeTooLarge, "content length %d exceeds limit %d", r.ContentLength, claims.MaxUploadBytes)
+	}
+
+	// 3a. Тело строго в пределах max_bytes. MaxBytesReader (в отличие от
+	// io.LimitReader) при переполнении сам рвёт соединение — сервер
+	// закрывает его, и клиент не может висеть на сокете. Читаем на один
+	// байт больше лимита: переполнение означает отказ до сохранения на диск.
+	limited := http.MaxBytesReader(w, r.Body, claims.MaxUploadBytes)
 	if claims.MaxUploadBytes < sniffSize {
 		return nil, fail(CodeTooLarge, "max_upload_bytes=%d in token is below sniff size", claims.MaxUploadBytes)
 	}
@@ -114,20 +100,19 @@ func (v *Validator) Inspect(ctx context.Context, r *http.Request) (*AudioMeta, *
 		os.RemoveAll(dir)
 		return nil, vErr
 	}
-	if vErr := validateProbe(res); vErr != nil {
+	if vErr := validateProbe(res, claims.MaxDurationSec); vErr != nil {
 		os.RemoveAll(dir)
 		return nil, vErr
 	}
 
-	return &AudioMeta{
-		DurationSec:    res.DurationFloat,
-		FormatName:     res.Format.FormatName,
-		AudioCodecs:    audioCodecs(res),
-		FilePath:       path,
-		UserID:         claims.UserID,
-		StackID:        claims.StackID,
-		WaveID:         claims.WaveID,
-		MaxUploadBytes: claims.MaxUploadBytes,
+	return &audio.AudioMeta{
+		DurationSec: res.DurationFloat,
+		FormatName:  res.Format.FormatName,
+		AudioCodecs: audioCodecs(res),
+		FilePath:    path,
+		UserID:      claims.UserID,
+		RoomID:      claims.RoomID,
+		AudioID:     claims.AudioID,
 	}, nil
 }
 
@@ -173,7 +158,7 @@ func audioCodecs(res *ffProbeOutput) []string {
 
 // CleanupDir удаляет временный каталог с проверенным файлом.
 // Удобно для defer после успешного Inspect.
-func CleanupDir(meta *AudioMeta) {
+func CleanupDir(meta *audio.AudioMeta) {
 	if meta == nil || meta.FilePath == "" {
 		return
 	}

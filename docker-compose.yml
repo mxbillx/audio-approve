@@ -1,7 +1,31 @@
 # Общий компоуз монорепо: nats + сервисы (пока только transcoder).
 # Локальное S3 (seaweedfs) живёт в docker-compose.override.yml под профилем local.
-# Запуск из корня репозитория (значения берутся из .env):
-#   docker compose up   /   make up
+# Запуск из корня репозитория: task up   /   task up ENV=prod
+# (task расшифровывает .env.$ENV.enc через sops exec-env и передаёт
+# переменные в compose).
+#
+# Окружение сервисов собирается из якоря x-shared-env + сервисных переменных.
+# Дефолты живут в коде (pkg/config): пустая подстановка ${VAR:-} означает
+# «пусть возьмёт дефолт из кода», ${VAR:?} — переменная обязательна,
+# up падает без неё.
+
+# Имя проекта compose: иначе берётся из имени каталога.
+name: audio-approve
+
+# Общая для всех сервисов инфраструктура: токены, S3, NATS.
+# Новому сервису достаточно «environment: <<: *shared-env» + своих переменных.
+x-shared-env: &shared-env
+  UPLOAD_TOKEN: ${UPLOAD_TOKEN:?}
+  JWT_TOKEN: ${JWT_TOKEN:?}
+  S3_ENDPOINT: ${S3_ENDPOINT:?}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+  S3_BUCKET: ${S3_BUCKET:-}
+  S3_REGION: ${S3_REGION:-}
+  S3_USE_SSL: ${S3_USE_SSL:-}
+  S3_AUTO_CREATE_BUCKET: ${S3_AUTO_CREATE_BUCKET:-}
+  NATS_URL: ${NATS_URL:-}
+  NATS_TOKEN: ${NATS_TOKEN:?}
 
 services:
   transcoder:
@@ -9,33 +33,17 @@ services:
       context: .
       dockerfile: services/transcoder/Dockerfile
     environment:
-      TRANSCODER_PORT: ${TRANSCODER_PORT:-8080}
-      UPLOAD_SECRET: ${UPLOAD_SECRET:?}
-      # Один и тот же набор ключей для SeaweedFS (local) и Object Storage
-      # Cloud.ru (prod); выбор окружения — COMPOSE_PROFILES в .env.
-      S3_ENDPOINT: ${S3_ENDPOINT:?}
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:?}
-      S3_BUCKET: ${S3_BUCKET:?}
-      S3_REGION: ${S3_REGION:-ru-central-1}
-      S3_USE_SSL: ${S3_USE_SSL:-false}
-      S3_AUTO_CREATE_BUCKET: ${S3_AUTO_CREATE_BUCKET:-false}
-      TRANSCODER_WORKERS: ${TRANSCODER_WORKERS:-2}
-      NATS_URL: ${NATS_URL:-nats://nats:4222}
-      NATS_TOKEN: ${NATS_TOKEN:-}
-      NATS_SUBJECT: ${NATS_SUBJECT:-wave.events}
-      NATS_JOBS_SUBJECT: ${NATS_JOBS_SUBJECT:-wave.jobs}
+      <<: *shared-env
+      WORKERS: ${WORKERS:-}
     depends_on:
       nats:
         condition: service_started
     ports:
-      - "${TRANSCODER_PORT:-8080}:${TRANSCODER_PORT:-8080}"
+      - "${TRANSCODER_PORT:-8080}:8080" # наружу — переменный, внутри — фикс.
 
-  # NATS — публикация событий wave.processing / wave.ready / wave.failed.
-  # Без JetStream: события — уведомления, персистентность подключим позже.
   nats:
     image: nats:2.11-alpine
-    command: -js -sd /data -m 8222 --auth "${NATS_TOKEN}"
+    command: -js -sd /data -m 8222 --auth "${NATS_TOKEN:?}"
     ports:
       - "127.0.0.1:4222:4222" # клиентский порт — для локальных consumers
       - "127.0.0.1:8222:8222" # веб-мониторинг

@@ -3,6 +3,7 @@ package audio_security
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os/exec"
 	"strconv"
 	"time"
@@ -12,8 +13,8 @@ import (
 // зацикленный вход не должен держать горутину вечно.
 const ffprobeTimeout = 10 * time.Second
 
-// maxDuration — максимальная длительность загружаемого трека.
-const maxDuration = 10 * time.Minute
+// minDurationSec — аудио короче 100 мс считаем пустышками.
+const minDurationSec = 0.1
 
 // ffProbeOutput — то, что запрашиваем у ffprobe (-show_format -show_streams).
 type ffProbeOutput struct {
@@ -67,6 +68,9 @@ func probe(ctx context.Context, path string) (*ffProbeOutput, *ValidationError) 
 	if err != nil {
 		return nil, fail(CodeProbeFailed, "ffprobe returned no duration")
 	}
+	if math.IsNaN(dur) || math.IsInf(dur, 0) {
+		return nil, fail(CodeProbeFailed, "invalid audio duration")
+	}
 	res.DurationFloat = dur
 	if res.DurationFloat == 0 && len(res.Streams) == 0 {
 		return nil, fail(CodeProbeFailed, "ffprobe returned no streams")
@@ -75,7 +79,8 @@ func probe(ctx context.Context, path string) (*ffProbeOutput, *ValidationError) 
 }
 
 // validateProbe применяет правила к результату ffprobe.
-func validateProbe(res *ffProbeOutput) *ValidationError {
+// maxDurationSec — лимит длительности из upload JWT.
+func validateProbe(res *ffProbeOutput, maxDurationSec float64) *ValidationError {
 	if allowed, banned := formatAllowed(res.Format.FormatName); banned {
 		return fail(CodePlaylist, "playlist/probe format %q is forbidden", res.Format.FormatName)
 	} else if !allowed {
@@ -101,11 +106,11 @@ func validateProbe(res *ffProbeOutput) *ValidationError {
 		return fail(CodeNoAudio, "no audio stream in file")
 	}
 
-	if res.DurationFloat <= 0 {
-		return fail(CodeProbeFailed, "missing or invalid duration")
+	if res.DurationFloat <= minDurationSec {
+		return fail(CodeProbeFailed, "audio duration is too short")
 	}
-	if d := time.Duration(res.DurationFloat * float64(time.Second)); d > maxDuration {
-		return fail(CodeTooLong, "duration %s exceeds limit %s", d, maxDuration)
+	if res.DurationFloat > maxDurationSec {
+		return fail(CodeTooLong, "duration %.3fs exceeds maximum allowed limit %.3fs", res.DurationFloat, maxDurationSec)
 	}
 	return nil
 }

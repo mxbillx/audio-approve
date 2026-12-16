@@ -11,7 +11,7 @@ import (
 )
 
 // requestTimeout — потолок на один HTTP-запрос к S3. Мёртвый сокет не
-// должен висеть до конца jobTimeout (2 минуты).
+// должен висеть до таймаутов уровня сервиса.
 const requestTimeout = 30 * time.Second
 
 type timeoutTransport struct {
