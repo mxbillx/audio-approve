@@ -77,7 +77,7 @@ func run() error {
 	}
 	defer pool.Stop()
 
-	upload.NewHandler(cfg.UploadToken, tokenStore, validator, pool).Register(mux)
+	upload.NewHandler(cfg.UploadToken, tokenStore, validator, pool, s3Client).Register(mux)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),

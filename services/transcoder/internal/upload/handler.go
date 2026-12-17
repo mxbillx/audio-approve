@@ -1,7 +1,7 @@
-// Package upload — HTTP-эндпоинт POST /upload. Хендлер только валидирует
-// загрузку (audio_security) и передаёт файл в пул воркеров; нарезка,
-// выгрузка в S3 и события публикуются асинхронно, поэтому клиент сразу
-// получает 202 Accepted.
+// Package upload — HTTP-эндпоинт POST /upload. Хендлер валидирует загрузку
+// (audio_security), кладёт исходник в S3 (raw/<audio_id>) и ставит задачу
+// в очередь воркеров; нарезка, выгрузка в S3 и события публикуются
+// асинхронно, поэтому клиент сразу получает 202 Accepted.
 package upload
 
 import (
@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/mxbillx/audio-approve/pkg/nats/audio"
+	pkgstorage "github.com/mxbillx/audio-approve/pkg/storage"
 	uploadtoken "github.com/mxbillx/audio-approve/pkg/token/upload_token"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_security"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/core/workers"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/storage"
 )
 
 // retryAfterSeconds — сколько секунд клиенту подождать до повтора при 429.
@@ -34,15 +36,17 @@ type Handler struct {
 	tokens      tokenBanner
 	validator   *audio_security.Validator
 	pool        *workers.Pool
+	store       *pkgstorage.Client
 }
 
 // NewHandler собирает хендлер.
-func NewHandler(uploadToken string, tokens *TokenStore, v *audio_security.Validator, pool *workers.Pool) *Handler {
+func NewHandler(uploadToken string, tokens *TokenStore, v *audio_security.Validator, pool *workers.Pool, store *pkgstorage.Client) *Handler {
 	return &Handler{
 		uploadToken: uploadToken,
 		tokens:      tokens,
 		validator:   v,
 		pool:        pool,
+		store:       store,
 	}
 }
 
@@ -59,11 +63,10 @@ type acceptedResponse struct {
 	Status  string `json:"status"`
 }
 
-// handle: проверка и сжигание upload-токена -> валидация -> постановка в пул -> 202.
+// handle: проверка и сжигание upload-токена -> валидация -> выгрузка исходника
+// в S3 -> постановка в очередь -> 202.
 // Токен сжигается в Redis до чтения тела и валидации, поэтому повторно
-// использовать его нельзя даже при ошибке загрузки. Дальнейшая обработка
-// живёт в воркере и переживает HTTP-запрос, поэтому в Inspect передаём
-// Background со своим таймаутом.
+// использовать его нельзя даже при ошибке загрузки.
 func (h *Handler) handle(w http.ResponseWriter, r *http.Request) {
 	rawToken := r.Header.Get("X-Upload-Token")
 	if rawToken == "" {
@@ -100,15 +103,28 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	meta, vErr := h.validator.Inspect(context.Background(), w, r, claims)
+	// Файл получен и проверен — теперь он наш, и его судьба не должна
+	// зависеть от того, отвалится ли клиент: всё до 202 идёт на Background.
+	ctx := context.Background()
+
+	meta, src, vErr := h.validator.Inspect(ctx, w, r, claims)
 	if vErr != nil {
 		respondError(w, vErr)
 		return
 	}
+	defer audio_security.CleanupDir(src)
+
+	// Исходник — в S3 до постановки в очередь: иначе воркер может взять
+	// задачу раньше, чем объект долетел.
+	if err := storage.UploadRaw(ctx, h.store, meta.AudioID, src); err != nil {
+		log.Printf("upload: audio %s: upload raw: %v", meta.AudioID, err)
+		http.Error(w, `{"error":"service_unavailable"}`, http.StatusServiceUnavailable)
+		return
+	}
 
 	if err := h.pool.Submit(audio.Job{Meta: meta}); err != nil {
-		// Задача не принята, воркер файл не увидит — прибираемся здесь.
-		audio_security.CleanupDir(meta)
+		// Задача не принята: исходник в S3 и временный файл больше никому не нужны.
+		storage.RemoveRaw(ctx, h.store, meta.AudioID)
 		log.Printf("upload: submit rejected: %v", err)
 		switch {
 		case errors.Is(err, workers.ErrQueueFull):

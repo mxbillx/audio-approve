@@ -60,8 +60,8 @@ func streamConfig(subject string) jetstream.StreamConfig {
 		Subjects:  []string{subject},
 		Storage:   jetstream.FileStorage,
 		Retention: jetstream.WorkQueuePolicy,
-		// Задачи — файлы на диске: невзятая задача старше часа мертва
-		// (файл при рестарте сервиса всё равно потерян).
+		// Невзятая задача старше часа мертва: результат уже никто не ждёт.
+		// Исходник при этом остаётся в S3 (raw/).
 		MaxAge:  streamMaxAge,
 		MaxMsgs: maxMsgs,
 	}

@@ -21,8 +21,8 @@ import (
 // minFileSize — файлы меньше этого размера считаем пустышками.
 const minFileSize = 1024 // 1 КБ
 
-// tmpDirPattern — каталог для временных файлов. Создаётся на каждую проверку,
-// удаляется вместе с файлом в Cleanup.
+// tmpDirPattern — каталог для временных файлов одной загрузки. Создаётся
+// и при проверке, и при обработке воркером; удаляется в CleanupDir.
 const tmpDirPattern = "audio-approve-upload-*"
 
 // Validator проверяет загрузки по уже проверенным claims upload JWT.
@@ -36,22 +36,22 @@ func NewValidator() *Validator {
 
 // Inspect проверяет загрузку против claims и возвращает метаданные
 // (audio.AudioMeta) и путь к безопасному временному файлу. При любом отказе
-// возвращает *ValidationError, файл на диск при этом не попадает.
+// возвращает *ValidationError, временный файл при этом удаляется.
 //
-// Вызывающий обязан удалить временный файл:
+// Вызывающий обязан удалить временный каталог:
 //
-//	meta, vErr := v.Inspect(ctx, w, r, claims)
+//	meta, src, vErr := v.Inspect(ctx, w, r, claims)
 //	if vErr != nil { ... }
-//	defer os.RemoveAll(filepath.Dir(meta.FilePath)) // каталог целиком
-func (v *Validator) Inspect(ctx context.Context, w http.ResponseWriter, r *http.Request, claims *uploadtoken.UploadClaims) (*audio.AudioMeta, *ValidationError) {
+//	defer CleanupDir(src)
+func (v *Validator) Inspect(ctx context.Context, w http.ResponseWriter, r *http.Request, claims *uploadtoken.UploadClaims) (*audio.AudioMeta, string, *ValidationError) {
 	if claims == nil {
-		return nil, fail(CodeUnauthorized, "upload claims are missing")
+		return nil, "", fail(CodeUnauthorized, "upload claims are missing")
 	}
 
 	// 3. Заявленный размер проверяем до чтения: присланное Content-Length
 	// больше лимита — отказываем, не тратя ни байта на чтение.
 	if r.ContentLength > claims.MaxUploadBytes {
-		return nil, fail(CodeTooLarge, "content length %d exceeds limit %d", r.ContentLength, claims.MaxUploadBytes)
+		return nil, "", fail(CodeTooLarge, "content length %d exceeds limit %d", r.ContentLength, claims.MaxUploadBytes)
 	}
 
 	// 3a. Тело строго в пределах max_bytes. MaxBytesReader (в отличие от
@@ -60,49 +60,47 @@ func (v *Validator) Inspect(ctx context.Context, w http.ResponseWriter, r *http.
 	// байт больше лимита: переполнение означает отказ до сохранения на диск.
 	limited := http.MaxBytesReader(w, r.Body, claims.MaxUploadBytes)
 	if claims.MaxUploadBytes < sniffSize {
-		return nil, fail(CodeTooLarge, "max_upload_bytes=%d in token is below sniff size", claims.MaxUploadBytes)
+		return nil, "", fail(CodeTooLarge, "max_upload_bytes=%d in token is below sniff size", claims.MaxUploadBytes)
 	}
 	buf := make([]byte, sniffSize)
 	if _, err := io.ReadFull(limited, buf); err != nil {
-		return nil, fail(CodeEmpty, "file smaller than %d bytes", sniffSize)
+		return nil, "", fail(CodeEmpty, "file smaller than %d bytes", sniffSize)
 	}
 
 	// 4. Magic bytes: не наш формат — отклоняем, на диск ничего не пишем.
 	if !sniff(buf) {
-		return nil, fail(CodeBadMagic, "unsupported file format (magic bytes mismatch)")
+		return nil, "", fail(CodeBadMagic, "unsupported file format (magic bytes mismatch)")
 	}
 
 	// 5-6. Дочитываем тело в temp-файл с безопасным (uuid) именем.
-	dir, err := os.MkdirTemp("", tmpDirPattern)
+	path, err := TempFile()
 	if err != nil {
-		return nil, fail(CodeInternal, "create temp dir: %v", err)
+		return nil, "", fail(CodeInternal, "create temp dir: %v", err)
 	}
-	path := filepath.Join(dir, uuid.NewString())
 	if err := writeBody(path, limited, buf, claims.MaxUploadBytes, minFileSize); err != nil {
-		os.RemoveAll(dir)
-		return nil, err
+		CleanupDir(path)
+		return nil, "", err
 	}
 
 	// 7-9. Глубокая инспекция через ffprobe: контейнер, кодеки, длительность.
 	res, vErr := probe(ctx, path)
 	if vErr != nil {
-		os.RemoveAll(dir)
-		return nil, vErr
+		CleanupDir(path)
+		return nil, "", vErr
 	}
 	if vErr := validateProbe(res, claims.MaxDurationSec); vErr != nil {
-		os.RemoveAll(dir)
-		return nil, vErr
+		CleanupDir(path)
+		return nil, "", vErr
 	}
 
 	return &audio.AudioMeta{
 		DurationSec: res.DurationFloat,
 		FormatName:  res.Format.FormatName,
 		AudioCodecs: audioCodecs(res),
-		FilePath:    path,
 		UserID:      claims.UserID,
 		RoomID:      claims.RoomID,
 		AudioID:     claims.AudioID,
-	}, nil
+	}, path, nil
 }
 
 // writeBody дописывает остаток тела в файл и проверяет лимиты размера:
@@ -145,17 +143,29 @@ func audioCodecs(res *ffProbeOutput) []string {
 	return codecs
 }
 
-// CleanupDir удаляет временный каталог с проверенным файлом.
-// Удобно для defer после успешного Inspect.
-func CleanupDir(meta *audio.AudioMeta) {
-	if meta == nil || meta.FilePath == "" {
-		return
+// TempFile создаёт временный каталог для одной загрузки и возвращает путь
+// к файлу в нём. Сам файл не создаёт — его пишет вызывающий (тело запроса
+// или скачивание из S3). Каталог обязан удалить CleanupDir.
+func TempFile() (string, error) {
+	dir, err := os.MkdirTemp("", tmpDirPattern)
+	if err != nil {
+		return "", err
 	}
-	os.RemoveAll(filepath.Dir(meta.FilePath))
+	return filepath.Join(dir, uuid.NewString()), nil
 }
 
-// CleanupStale удаляет временные каталоги проверок, оставшиеся от
-// предыдущих запусков: сервис мог упасть между Inspect и CleanupDir.
+// CleanupDir удаляет временный каталог, в котором лежит path. Пустой path —
+// файл так и не был создан, чистить нечего.
+func CleanupDir(path string) {
+	if path == "" {
+		return
+	}
+	os.RemoveAll(filepath.Dir(path))
+}
+
+// CleanupStale удаляет временные каталоги, оставшиеся от предыдущих
+// запусков: сервис мог упасть, не успев вызвать CleanupDir, — как при
+// проверке загрузки, так и при обработке воркером.
 // Вызывается при старте пула воркеров; каталоги старше maxAge считаются
 // мёртвыми — задачи в очереди живут не дольше MaxAge стрима.
 func CleanupStale(maxAge time.Duration) {

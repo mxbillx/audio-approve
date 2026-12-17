@@ -1,5 +1,5 @@
-// Package audio_cutter нарезает проверенный аудиофайл (AudioMeta из
-// pkg/nats/audio) в fMP4 HLS во временную директорию.
+// Package audio_cutter нарезает проверенный аудиофайл в fMP4 HLS во
+// временную директорию.
 // Выгрузку результатов в S3 выполняет вызывающий код: он же удаляет
 // CutResult.WorkDir после успешной выгрузки.
 package audio_cutter
@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
-	"github.com/mxbillx/audio-approve/pkg/nats/audio"
 )
 
 const (
@@ -112,12 +110,12 @@ type Cutter struct{}
 // NewCutter возвращает Cutter.
 func NewCutter() *Cutter { return &Cutter{} }
 
-// Cut нарезает meta.FilePath в /tmp/hls/<uuid>/ и возвращает список файлов.
+// Cut нарезает src в /tmp/hls/<uuid>/ и возвращает список файлов.
 // При любой ошибке (ffmpeg, сканирование, пустые артефакты) workDir
 // удаляется перед возвратом ошибки.
-func (c *Cutter) Cut(ctx context.Context, meta *audio.AudioMeta) (*CutResult, error) {
-	if meta == nil || meta.FilePath == "" {
-		return nil, errors.New("audio meta is empty")
+func (c *Cutter) Cut(ctx context.Context, src string) (*CutResult, error) {
+	if src == "" {
+		return nil, errors.New("audio source is empty")
 	}
 
 	workDir := filepath.Join(tmpRoot, uuid.NewString())
@@ -125,7 +123,7 @@ func (c *Cutter) Cut(ctx context.Context, meta *audio.AudioMeta) (*CutResult, er
 		return nil, fmt.Errorf("create work dir: %w", err)
 	}
 
-	if err := c.runFFmpeg(ctx, meta.FilePath, workDir); err != nil {
+	if err := c.runFFmpeg(ctx, src, workDir); err != nil {
 		os.RemoveAll(workDir)
 		return nil, err
 	}

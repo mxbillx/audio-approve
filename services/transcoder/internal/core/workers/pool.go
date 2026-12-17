@@ -1,7 +1,8 @@
 // Package workers — фиксированный пул воркеров для фоновой обработки
-// загруженных аудио: lufs -> нарезка -> выгрузка в S3 -> события в NATS.
-// Очередь задач живёт в NATS JetStream (subject audio.jobs): задачи
-// переживают рестарт NATS, свободный воркер берёт следующую pull-запросом.
+// загруженных аудио: скачивание исходника из S3 -> lufs -> нарезка ->
+// выгрузка в S3 -> события в NATS. Очередь задач живёт в NATS JetStream
+// (subject audio.jobs): задачи переживают рестарт NATS, свободный воркер
+// берёт следующую pull-запросом.
 package workers
 
 import (
@@ -96,9 +97,9 @@ type Pool struct {
 // New создаёт JetStream-стрим и durable-консьюмер очереди задач, дочитывает
 // пропущенные advisory об исчерпании MaxDeliver и запускает n воркеров.
 func New(n int, js jetstream.JetStream, jobsSubject string, pub *nats.Publisher, l *lufs_checker.Checker, c *audio_cutter.Cutter, s *pkgstorage.Client) (*Pool, error) {
-	// Остатки временных каталогов от предыдущих запусков: задача старше
-	// MaxAge стрима мертва (файл при рестарте всё равно потерян), её
-	// каталоги — мусор. Best-effort: сбой очистки сервис не останавливает.
+	// Остатки временных каталогов от предыдущих запусков — мусор: под каждую
+	// задачу воркер создаёт свой каталог, старые никто не дочитает.
+	// Best-effort: сбой очистки сервис не останавливает.
 	audio_cutter.CleanupStale(streamMaxAge)
 	audio_security.CleanupStale(streamMaxAge)
 
@@ -387,84 +388,78 @@ func (p *Pool) handle(n int, msg jetstream.Msg) {
 	}
 }
 
-// process — конвейер одного аудио. Любой шаг упал — audio.failed,
-// временные каталоги в любом случае удаляются. Возвращает true, если
-// обработка была прервана остановкой пула (тогда audio.failed не шлём).
+// process — конвейер одного аудио: скачивание исходника из S3 -> lufs -> пики
+// -> нарезка -> выгрузка в S3 -> события в NATS. Любой шаг упал — audio.failed
+// с кодом шага, временные каталоги в любом случае удаляются. Возвращает true,
+// если обработка прервана остановкой пула (тогда audio.failed не шлём).
 func (p *Pool) process(n int, j audio.Job) (interrupted bool) {
 	meta := j.Meta
 	if meta == nil {
 		return false
 	}
 
-	// Паника в стороннем коде не должна убить воркер: defer объявлен
-	// первой строкой, чтобы поймать падение в любом месте функции.
+	// src — локальная копия исходника; пустая, пока не скачана.
+	var src string
+
+	// Паника в стороннем коде не должна убить воркер: defer объявлен до
+	// любой работы, чтобы поймать падение в любом месте функции.
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("worker-%d: recovered panic in audio %s: %v", n, meta.AudioID, r)
 			if p.baseCtx.Err() == nil {
-				p.fail(meta, "internal_panic", "unexpected panic during processing")
+				p.fail(meta, audio.CodeInternalPanic, "unexpected panic during processing")
 			}
 		}
 		// CleanupDir выполняется последним (LIFO): сначала чистит cutter
-		// свои сегменты, потом общий временный каталог. RemoveAll не
-		// ошибается на уже удалённых путях, так что конфликтов нет.
-		audio_security.CleanupDir(meta)
+		// свои сегменты, потом общий временный каталог.
+		audio_security.CleanupDir(src)
 	}()
 
 	// Привязываем к baseCtx пула: во время drainTimeout задача дорабатывает
 	// штатно; при превышении drainTimeout Stop отменяет baseCtx, прерывая
-	// ffmpeg/ffprobe/UploadHLS, чтобы вернуть задачу в очередь через Nak.
+	// скачивание из S3, ffmpeg и UploadHLS, чтобы вернуть задачу в очередь
+	// через Nak.
 	ctx, cancel := context.WithTimeout(p.baseCtx, jobTimeout)
 	defer cancel()
 
 	log.Printf("worker-%d: audio %s processing (room %s)", n, meta.AudioID, meta.RoomID)
 	audio.Processing(p.pub, meta.RoomID, meta.AudioID, meta.UserID)
 
-	lufs, err := p.lufs.Check(ctx, meta.FilePath)
-	if err != nil {
-		if p.baseCtx.Err() != nil {
-			log.Printf("worker-%d: audio %s interrupted by shutdown at lufs", n, meta.AudioID)
-			return true
+	// Исходник берём из S3, а не из /tmp контейнера, принявшего запрос:
+	// задачу выполнит любой воркер и после любого рестарта.
+	var err error
+	if src, err = audio_security.TempFile(); err != nil {
+		return p.failStep(n, meta, "source download", audio.CodeSourceDownloadFailed, fmt.Errorf("create temp file: %w", err))
+	}
+	if err = storage.DownloadRaw(ctx, p.store, meta.AudioID, src); err != nil {
+		code := audio.CodeSourceDownloadFailed
+		if errors.Is(err, storage.ErrNotFound) {
+			code = audio.CodeSourceNotFound
 		}
-		log.Printf("worker-%d: audio %s lufs check failed: %v", n, meta.AudioID, err)
-		p.fail(meta, "lufs_check_failed", err.Error())
-		return false
+		return p.failStep(n, meta, "source download", code, err)
+	}
+
+	lufs, err := p.lufs.Check(ctx, src)
+	if err != nil {
+		return p.failStep(n, meta, "lufs check", audio.CodeLufsCheckFailed, err)
 	}
 
 	// Пики считаем по исходному файлу до нарезки: длительность уже известна
 	// из ffprobe, а нарезка меняет только расположение сегментов.
-	peaks, err := peak_generator.GeneratePeaks(ctx, meta.FilePath, meta.DurationSec, peak_generator.Buckets)
+	peaks, err := peak_generator.GeneratePeaks(ctx, src, meta.DurationSec, peak_generator.Buckets)
 	if err != nil {
-		if p.baseCtx.Err() != nil {
-			log.Printf("worker-%d: audio %s interrupted by shutdown at peaks", n, meta.AudioID)
-			return true
-		}
-		log.Printf("worker-%d: audio %s peaks generation failed: %v", n, meta.AudioID, err)
-		p.fail(meta, "peaks_failed", err.Error())
-		return false
+		return p.failStep(n, meta, "peaks generation", audio.CodePeaksFailed, err)
 	}
 
-	cut, err := p.cutter.Cut(ctx, meta)
+	cut, err := p.cutter.Cut(ctx, src)
 	if err != nil {
-		if p.baseCtx.Err() != nil {
-			log.Printf("worker-%d: audio %s interrupted by shutdown at cut", n, meta.AudioID)
-			return true
-		}
-		log.Printf("worker-%d: audio %s cut failed: %v", n, meta.AudioID, err)
-		p.fail(meta, "cut_failed", err.Error())
-		return false
+		return p.failStep(n, meta, "cut", audio.CodeCutFailed, err)
 	}
 	defer cut.Cleanup()
 
 	res, err := storage.UploadHLS(ctx, p.store, "audios/"+meta.AudioID, cut)
 	if err != nil {
-		if p.baseCtx.Err() != nil {
-			log.Printf("worker-%d: audio %s interrupted by shutdown at s3 upload", n, meta.AudioID)
-			return true
-		}
-		log.Printf("worker-%d: audio %s s3 upload failed: %v", n, meta.AudioID, err)
-		p.fail(meta, "s3_upload_failed", err.Error())
-		return false
+		return p.failStep(n, meta, "s3 upload", audio.CodeS3UploadFailed, err)
 	}
 
 	log.Printf("worker-%d: audio %s ready prefix=%s files=%d segments=%d bytes=%d lufs=%.1f",
@@ -477,12 +472,24 @@ func (p *Pool) process(n int, j audio.Job) (interrupted bool) {
 	return false
 }
 
-// fail публикует audio.failed. reserved — квота из JWT, её возвращаем
-// вызывающему сервису, чтобы он снял резерв.
-func (p *Pool) fail(meta *audio.AudioMeta, code, message string) {
+// failStep обрабатывает ошибку шага конвейера. Во время остановки сервиса
+// задача прерывается (вернётся в очередь через Nak, без audio.failed) —
+// возвращает true; иначе публикует audio.failed с кодом шага.
+func (p *Pool) failStep(n int, meta *audio.AudioMeta, step string, code audio.ErrorCode, err error) bool {
+	if p.baseCtx.Err() != nil {
+		log.Printf("worker-%d: audio %s interrupted by shutdown at %s", n, meta.AudioID, step)
+		return true
+	}
+	log.Printf("worker-%d: audio %s %s failed: %v", n, meta.AudioID, step, err)
+	p.fail(meta, code, err.Error())
+	return false
+}
+
+// fail публикует audio.failed с кодом этапа и текстом ошибки.
+func (p *Pool) fail(meta *audio.AudioMeta, code audio.ErrorCode, message string) {
 	audio.Failed(p.pub, meta.RoomID, meta.AudioID, meta.UserID, code, message)
 }
 
 func (p *Pool) failMaxDeliveries(meta *audio.AudioMeta) {
-	p.fail(meta, "max_deliveries_exceeded", "job delivery attempts exhausted (worker crashed repeatedly)")
+	p.fail(meta, audio.CodeMaxDeliveries, "job delivery attempts exhausted (worker crashed repeatedly)")
 }

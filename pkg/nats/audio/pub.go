@@ -76,8 +76,9 @@ func Ready(pub *nats.Publisher, roomID, audioID, userID, manifestKey string, dur
 	pub.Publish(ready)
 }
 
-// Failed — обработка аудио не удалась.
-func Failed(pub *nats.Publisher, roomID, audioID, userID, errorCode, errorMessage string) {
+// Failed — обработка аудио не удалась. errorCode называет этап, на котором
+// задача сломалась (см. константы ErrorCode).
+func Failed(pub *nats.Publisher, roomID, audioID, userID string, errorCode ErrorCode, errorMessage string) {
 	pub.Publish(AudioFailed{
 		Event:        EventAudioFailed,
 		RoomID:       roomID,
