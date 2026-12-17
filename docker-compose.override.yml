@@ -17,6 +17,7 @@ services:
     # работают; в 4.56/4.57 их заменил новый "standard IAM" и доступ по
     # статическим ключам сломался (seaweedfs#8896, #7720).
     image: chrislusf/seaweedfs:3.96
+    restart: unless-stopped
     profiles: [ "local" ]
     # Ключи передаются env-переменными AWS_* (поддерживаются как
     # fallback-identity с правами Admin, см. auth_credentials.go 3.96).

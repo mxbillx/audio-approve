@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mxbillx/audio-approve/pkg/nats/audio"
+	pkgredis "github.com/mxbillx/audio-approve/pkg/redis"
 	"github.com/mxbillx/audio-approve/pkg/storage"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_cutter"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_security"
@@ -19,7 +20,10 @@ import (
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/upload"
 )
 
-const shutdownTimeout = 10 * time.Second
+// shutdownTimeout — потолок на завершение активных HTTP-загрузок при SIGTERM.
+// Вместе с drainTimeout (30s), abortTimeout (10s) и NATS drain (5s) укладывается
+// в stop_grace_period: 75s в docker-compose.yml.
+const shutdownTimeout = 15 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -36,14 +40,22 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	validator, err := audio_security.NewValidator(cfg.UploadToken)
-	if err != nil {
-		return err
-	}
+	validator := audio_security.NewValidator()
 
 	s3Client, err := storage.New(ctx, cfg.S3)
 	if err != nil {
 		return err
+	}
+
+	rdb, err := pkgredis.New(ctx, cfg.Redis)
+	if err != nil {
+		return fmt.Errorf("connect redis: %w", err)
+	}
+	defer rdb.Close()
+
+	tokenStore, err := upload.NewTokenStore(rdb)
+	if err != nil {
+		return fmt.Errorf("create token store: %w", err)
 	}
 
 	mux := http.NewServeMux()
@@ -65,7 +77,7 @@ func run() error {
 	}
 	defer pool.Stop()
 
-	upload.NewHandler(validator, pool).Register(mux)
+	upload.NewHandler(cfg.UploadToken, tokenStore, validator, pool).Register(mux)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),

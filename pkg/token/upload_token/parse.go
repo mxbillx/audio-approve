@@ -1,4 +1,4 @@
-package jwt
+package uploadtoken
 
 import (
 	"errors"
@@ -13,9 +13,9 @@ import (
 // UploadClaims — содержимое upload JWT. Сервис сам выдаёт такие токены,
 // поэтому поля ровно те, что нужны для проверки загрузки.
 type UploadClaims struct {
-	UserID         string `json:"user_id"`  // Кому принадлежит квота (для пересчета в Auth/Quota)
-	RoomID         string `json:"room_id"`  // В какую комнату с аудио грузится (для роутинга в Notification Service)
-	AudioID        string `json:"audio_id"` // Конкретный слот A/B/C (используется как <uuid> папки в S3)
+	UserID         string  `json:"user_id"`  // Кому принадлежит квота (для пересчета в Auth/Quota)
+	RoomID         string  `json:"room_id"`  // В какую комнату с аудио грузится (для роутинга в Notification Service)
+	AudioID        string  `json:"audio_id"` // Конкретный слот A/B/C (используется как <uuid> папки в S3)
 	MaxUploadBytes int64   `json:"max_upload_bytes"`
 	MaxDurationSec float64 `json:"max_duration_sec"` // Максимальная длительность аудио в секундах
 	jwt.RegisteredClaims

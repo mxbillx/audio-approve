@@ -8,10 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/mxbillx/audio-approve/pkg/nats/audio"
+	uploadtoken "github.com/mxbillx/audio-approve/pkg/token/upload_token"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_security"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/core/workers"
 )
@@ -19,15 +22,28 @@ import (
 // retryAfterSeconds — сколько секунд клиенту подождать до повтора при 429.
 const retryAfterSeconds = "5"
 
+// tokenBanner — минимальный контракт для сжигания upload-токенов
+// (в проде это *TokenStore поверх Redis; интерфейс упрощает тестирование handler).
+type tokenBanner interface {
+	Consume(ctx context.Context, tokenID string, ttl time.Duration) (bool, error)
+}
+
 // Handler обрабатывает загрузку аудио. Все зависимости создаются один раз.
 type Handler struct {
-	validator *audio_security.Validator
-	pool      *workers.Pool
+	uploadToken string
+	tokens      tokenBanner
+	validator   *audio_security.Validator
+	pool        *workers.Pool
 }
 
 // NewHandler собирает хендлер.
-func NewHandler(v *audio_security.Validator, pool *workers.Pool) *Handler {
-	return &Handler{validator: v, pool: pool}
+func NewHandler(uploadToken string, tokens *TokenStore, v *audio_security.Validator, pool *workers.Pool) *Handler {
+	return &Handler{
+		uploadToken: uploadToken,
+		tokens:      tokens,
+		validator:   v,
+		pool:        pool,
+	}
 }
 
 // Register добавляет маршрут в mux.
@@ -43,11 +59,48 @@ type acceptedResponse struct {
 	Status  string `json:"status"`
 }
 
-// handle: валидация -> постановка в пул -> 202. Дальнейшая обработка живёт
-// в воркере и переживает HTTP-запрос, поэтому контекст запроса не годится —
-// используем Background и свой таймаут внутри воркера.
+// handle: проверка и сжигание upload-токена -> валидация -> постановка в пул -> 202.
+// Токен сжигается в Redis до чтения тела и валидации, поэтому повторно
+// использовать его нельзя даже при ошибке загрузки. Дальнейшая обработка
+// живёт в воркере и переживает HTTP-запрос, поэтому в Inspect передаём
+// Background со своим таймаутом.
 func (h *Handler) handle(w http.ResponseWriter, r *http.Request) {
-	meta, vErr := h.validator.Inspect(context.Background(), w, r)
+	rawToken := r.Header.Get("X-Upload-Token")
+	if rawToken == "" {
+		respondError(w, &audio_security.ValidationError{
+			Code:   audio_security.CodeUnauthorized,
+			Detail: "upload token is missing",
+		})
+		return
+	}
+	claims, err := uploadtoken.ParseUploadToken(rawToken, h.uploadToken)
+	if err != nil {
+		respondError(w, &audio_security.ValidationError{
+			Code:   audio_security.CodeUnauthorized,
+			Detail: fmt.Sprintf("invalid upload token: %v", err),
+		})
+		return
+	}
+
+	tokenCtx, cancel := context.WithTimeout(r.Context(), tokenOpTimeout)
+	consumed, err := h.tokens.Consume(tokenCtx, claims.ID, tokenBanTTL(claims))
+	cancel()
+	if err != nil {
+		respondError(w, &audio_security.ValidationError{
+			Code:   audio_security.CodeInternal,
+			Detail: fmt.Sprintf("consume upload token: %v", err),
+		})
+		return
+	}
+	if !consumed {
+		respondError(w, &audio_security.ValidationError{
+			Code:   audio_security.CodeUnauthorized,
+			Detail: "upload token already used",
+		})
+		return
+	}
+
+	meta, vErr := h.validator.Inspect(context.Background(), w, r, claims)
 	if vErr != nil {
 		respondError(w, vErr)
 		return

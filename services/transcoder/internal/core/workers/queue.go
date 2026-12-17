@@ -40,8 +40,17 @@ const (
 	pubTimeout = 5 * time.Second
 	// inactiveThreshold — консьюмер без fetch-активности столько времени
 	// удаляется сервером (при следующем запуске воркеры пересоздадут его).
-	inactiveThreshold = time.Minute
+	// Держим заметно больше AckWait и окна рестарта/деплоя.
+	inactiveThreshold = 24 * time.Hour
+	// jobsAdvisoryStream — JetStream-стрим для перехвата advisory-событий
+	// об исчерпании MaxDeliver. Без него advisory публикуется в Core NATS
+	// (fire-and-forget) и теряется, если transcoder в этот момент перезапускается.
+	jobsAdvisoryStream = "AUDIO_JOBS_ADVISORY"
 )
+
+// advisoryMaxDeliveriesSubject — точный subject advisory-события об исчерпании
+// MaxDeliver для нашего консьюмера (io.nats.jetstream.advisory.v1.max_deliver).
+const advisoryMaxDeliveriesSubject = "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES." + audio.JobsStream + "." + jobsDurable
 
 // streamConfig — единое описание стрима очереди: используется и при
 // создании, и при обновлении, чтобы конфигурация не расходилась.
@@ -123,6 +132,28 @@ func ensureConsumer(ctx context.Context, js jetstream.JetStream) (jetstream.Cons
 		return nil, fmt.Errorf("update consumer %s: %w", jobsDurable, err)
 	}
 	return cons, nil
+}
+
+// advisoryStreamConfig — конфигурация JetStream-стрима, сохраняющего на диск
+// advisory-события об исчерпании MaxDeliver (переживает простой и рестарт сервиса).
+func advisoryStreamConfig() jetstream.StreamConfig {
+	return jetstream.StreamConfig{
+		Name:     jobsAdvisoryStream,
+		Subjects: []string{advisoryMaxDeliveriesSubject},
+		Storage:  jetstream.FileStorage,
+		MaxAge:   streamMaxAge,
+		MaxMsgs:  maxMsgs,
+	}
+}
+
+// ensureAdvisoryStream создаёт или обновляет стрим для надёжного перехвата
+// advisory об исчерпании MaxDeliver.
+func ensureAdvisoryStream(ctx context.Context, js jetstream.JetStream) (jetstream.Stream, error) {
+	strm, err := js.CreateOrUpdateStream(ctx, advisoryStreamConfig())
+	if err != nil {
+		return nil, fmt.Errorf("ensure advisory stream %s: %w", jobsAdvisoryStream, err)
+	}
+	return strm, nil
 }
 
 // enqueue публикует задачу в стрим и ждёт ack сервера. ErrQueueFull —

@@ -28,8 +28,9 @@ const (
 	// segmentPattern — шаблон имён медиа-сегментов ffmpeg.
 	segmentPattern = "seg_%03d.m4s"
 
-	// cutTimeout — жёсткий потолок на один запуск ffmpeg.
-	cutTimeout = 5 * time.Minute
+	// cutTimeout — жёсткий потолок на один запуск ffmpeg (меньше jobTimeout
+	// пула, чтобы при таймауте оставался запас и причины обрыва были ясны).
+	cutTimeout = 2 * time.Minute
 
 	// tmpRoot — корень временных рабочих каталогов.
 	tmpRoot = "/tmp/hls"

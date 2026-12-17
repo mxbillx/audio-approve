@@ -9,10 +9,14 @@
 # «пусть возьмёт дефолт из кода», ${VAR:?} — переменная обязательна,
 # up падает без неё.
 
-# Имя проекта compose: иначе берётся из имени каталога.
-name: audio-approve
+# Имя проекта compose приходит из COMPOSE_PROJECT_NAME в .env.$ENV
+# (попадает в окружение через sops exec-env; переменная окружения
+# перекрывает name: в yaml). У dev и prod оно своё, поэтому стеки —
+# отдельные: контейнеры, сеть и volumes (в т.ч. данные JetStream).
+# Без переменной (прямой запуск docker compose без sops) проект
+# называется audio-approve — как и раньше.
 
-# Общая для всех сервисов инфраструктура: токены, S3, NATS.
+# Общая для всех сервисов инфраструктура: токены, S3, NATS, Redis, Postgres.
 # Новому сервису достаточно «environment: <<: *shared-env» + своих переменных.
 x-shared-env: &shared-env
   UPLOAD_TOKEN: ${UPLOAD_TOKEN:?}
@@ -26,24 +30,92 @@ x-shared-env: &shared-env
   S3_AUTO_CREATE_BUCKET: ${S3_AUTO_CREATE_BUCKET:-}
   NATS_URL: ${NATS_URL:-}
   NATS_TOKEN: ${NATS_TOKEN:?}
+  REDIS_ADDR: ${REDIS_ADDR:-}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+  REDIS_DB: ${REDIS_DB:-}
+  POSTGRES_HOST: ${POSTGRES_HOST:-}
+  # Внутри сети compose порт всегда 5432; POSTGRES_PORT из .env.$ENV
+  # задаёт только хостовый порт в postgres.ports (чтобы dev и prod не конфликтовали).
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ${POSTGRES_USER:?}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+  POSTGRES_DB: ${POSTGRES_DB:?}
 
 services:
   transcoder:
     build:
       context: .
       dockerfile: services/transcoder/Dockerfile
+    restart: unless-stopped
+    # Потолок: HTTP shutdown (15s) + drain воркеров (30s) + отмена/Nak (10s) + NATS drain (5s).
+    stop_grace_period: 75s
     environment:
       <<: *shared-env
       WORKERS: ${WORKERS:-}
     depends_on:
       nats:
-        condition: service_started
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "${TRANSCODER_PORT:-8080}:8080" # наружу — переменный, внутри — фикс.
 
   nats:
     image: nats:2.11-alpine
+    restart: unless-stopped
     command: -js -sd /data -m 8222 --auth "${NATS_TOKEN:?}"
+    volumes:
+      - natsdata:/data
     ports:
-      - "127.0.0.1:4222:4222" # клиентский порт — для локальных consumers
-      - "127.0.0.1:8222:8222" # веб-мониторинг
+      - "127.0.0.1:${NATS_CLIENT_PORT:-4222}:4222" # клиентский порт — для локальных consumers
+      - "127.0.0.1:${NATS_MON_PORT:-8222}:8222" # веб-мониторинг
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz | grep -q ok"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # appendonly yes + appendfsync always: сожжённые upload-токены
+    # гарантированно пишутся на диск и переживают рестарт контейнера.
+    command: redis-server --appendonly yes --appendfsync always --dir /data --requirepass "${REDIS_PASSWORD:?}"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    volumes:
+      - redisdata:/data
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  # JetStream-хранилище NATS: без него /data живёт в слое контейнера
+  # и стирается при down/--force-recreate. Имя волюма префиксуется
+  # именем проекта, поэтому у dev и prod данные не пересекаются.
+  natsdata:
+  # Данные Redis (AOF-журнал с использованными токенами); отдельный volume на dev/prod.
+  redisdata:
+  # Данные Postgres; отдельный volume на dev/prod.
+  pgdata:

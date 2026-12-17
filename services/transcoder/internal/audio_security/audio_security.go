@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/mxbillx/audio-approve/pkg/jwt"
 	"github.com/mxbillx/audio-approve/pkg/nats/audio"
+	uploadtoken "github.com/mxbillx/audio-approve/pkg/token/upload_token"
 )
 
 // minFileSize — файлы меньше этого размера считаем пустышками.
@@ -25,38 +25,27 @@ const minFileSize = 1024 // 1 КБ
 // удаляется вместе с файлом в Cleanup.
 const tmpDirPattern = "audio-approve-upload-*"
 
-// Validator проверяет загрузки. Создаётся один раз на сервис.
-type Validator struct {
-	uploadToken string
+// Validator проверяет загрузки по уже проверенным claims upload JWT.
+// Создаётся один раз на сервис.
+type Validator struct{}
+
+// NewValidator возвращает Validator.
+func NewValidator() *Validator {
+	return &Validator{}
 }
 
-// NewValidator возвращает Validator. Token — ключ, которым подписаны
-// upload JWT (UPLOAD_TOKEN из конфига).
-func NewValidator(uploadToken string) (*Validator, error) {
-	if uploadToken == "" {
-		return nil, errors.New("upload token is required")
-	}
-	return &Validator{uploadToken: uploadToken}, nil
-}
-
-// Inspect проверяет загрузку и возвращает метаданные (audio.AudioMeta) и
-// путь к безопасному временному файлу. При любом отказе возвращает
-// *ValidationError, файл на диск при этом не попадает.
+// Inspect проверяет загрузку против claims и возвращает метаданные
+// (audio.AudioMeta) и путь к безопасному временному файлу. При любом отказе
+// возвращает *ValidationError, файл на диск при этом не попадает.
 //
 // Вызывающий обязан удалить временный файл:
 //
-//	meta, vErr := v.Inspect(ctx, w, r)
+//	meta, vErr := v.Inspect(ctx, w, r, claims)
 //	if vErr != nil { ... }
 //	defer os.RemoveAll(filepath.Dir(meta.FilePath)) // каталог целиком
-func (v *Validator) Inspect(ctx context.Context, w http.ResponseWriter, r *http.Request) (*audio.AudioMeta, *ValidationError) {
-	// 1-2. Upload JWT из заголовка X-Upload-Token, проверка подписи.
-	token := r.Header.Get("X-Upload-Token")
-	if token == "" {
-		return nil, fail(CodeUnauthorized, "upload token is missing")
-	}
-	claims, err := jwt.ParseUploadToken(token, v.uploadToken)
-	if err != nil {
-		return nil, fail(CodeUnauthorized, "invalid upload token: %v", err)
+func (v *Validator) Inspect(ctx context.Context, w http.ResponseWriter, r *http.Request, claims *uploadtoken.UploadClaims) (*audio.AudioMeta, *ValidationError) {
+	if claims == nil {
+		return nil, fail(CodeUnauthorized, "upload claims are missing")
 	}
 
 	// 3. Заявленный размер проверяем до чтения: присланное Content-Length
