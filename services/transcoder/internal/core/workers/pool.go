@@ -462,13 +462,12 @@ func (p *Pool) process(n int, j audio.Job) (interrupted bool) {
 		return p.failStep(n, meta, "s3 upload", audio.CodeS3UploadFailed, err)
 	}
 
-	log.Printf("worker-%d: audio %s ready prefix=%s files=%d segments=%d bytes=%d lufs=%.1f",
-		n, meta.AudioID, res.Prefix, res.UploadedFiles, cut.SegmentCount, res.TotalBytes, lufs)
-
 	audio.Ready(
 		p.pub, meta.RoomID, meta.AudioID, meta.UserID,
 		res.ManifestKey, meta.DurationSec, lufs, peaks,
 	)
+	log.Printf("worker-%d: audio %s audio.ready published prefix=%s files=%d segments=%d bytes=%d lufs=%.1f",
+		n, meta.AudioID, res.Prefix, res.UploadedFiles, cut.SegmentCount, res.TotalBytes, lufs)
 	return false
 }
 

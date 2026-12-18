@@ -44,7 +44,14 @@ func (c *Checker) Check(ctx context.Context, src string) (float64, error) {
 		return 0, fmt.Errorf("ffmpeg ebur128 failed: %w: %s", err, tail(string(out)))
 	}
 
-	m := integratedRe.FindStringSubmatch(string(out))
+	// Итоговая громкость живёт только в секции Summary. Во всём выводе
+	// регэксп поймал бы строку прогресса: до накопления гейта (первые
+	// ~400 мс) ebur128 пишет туда I: -70.0 LUFS — пол измерения.
+	_, summary, ok := strings.Cut(string(out), "Summary:")
+	if !ok {
+		return 0, fmt.Errorf("ebur128 summary not found in ffmpeg output: %s", tail(string(out)))
+	}
+	m := integratedRe.FindStringSubmatch(summary)
 	if m == nil {
 		return 0, fmt.Errorf("ebur128 summary not found in ffmpeg output: %s", tail(string(out)))
 	}

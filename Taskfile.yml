@@ -3,36 +3,38 @@ version: '3'
 vars:
   # По умолчанию dev. Для прода запускаем: task up ENV=prod
   ENV: '{{.ENV | default "dev"}}'
-  ENV_FILE: '.env.{{.ENV}}.enc'
-  RUN_COMPOSE: 'sops exec-env {{.ENV_FILE}} "docker compose"'
+  ENV_FILE: '{{.ENV}}.enc.env'
+  MAIL_DRIVER: '{{.MAIL_DRIVER | default "email"}}'
 
 tasks:
   up:
     desc: Сборка и запуск контейнеров в фоне
     cmds:
-      - '{{.RUN_COMPOSE}} up -d --build'
+      - 'sops exec-env {{.ENV_FILE}} "MAIL_DRIVER={{.MAIL_DRIVER}} docker compose up -d --build"'
 
   down:
     desc: Остановка и удаление контейнеров
     cmds:
-      - '{{.RUN_COMPOSE}} down'
+      - 'sops exec-env {{.ENV_FILE}} "docker compose down"'
 
   logs:
     desc: Просмотр логов в реальном времени
     cmds:
-      - '{{.RUN_COMPOSE}} logs -f'
+      - 'sops exec-env {{.ENV_FILE}} "docker compose logs -f"'
 
   restart:
-    desc: Перезапуск transcoder (подхватит обновлённые переменные, если пересоздать)
+    desc: 'Перезапуск сервиса (пример: task restart SERVICE=auth MAIL_DRIVER=console)'
+    requires:
+      vars: [SERVICE]
     cmds:
-      - '{{.RUN_COMPOSE}} up -d --no-deps --force-recreate transcoder'
+      - 'sops exec-env {{.ENV_FILE}} "MAIL_DRIVER={{.MAIL_DRIVER}} docker compose up -d --no-deps --force-recreate {{.SERVICE}}"'
 
   ps:
     desc: Статус контейнеров
     cmds:
-      - '{{.RUN_COMPOSE}} ps'
+      - 'sops exec-env {{.ENV_FILE}} "docker compose ps"'
 
-  edit:
-    desc: Открыть и отредактировать зашифрованный конфиг окружения
+  upload_token:
+    desc: Выпустить тестовый upload-токен и напечатать его (ENV=prod — для прода)
     cmds:
-      - 'sops {{.ENV_FILE}}'
+      - 'sops exec-env {{.ENV_FILE}} "go run ./services/upload_token/cmd"'

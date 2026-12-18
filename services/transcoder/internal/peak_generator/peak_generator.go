@@ -67,10 +67,10 @@ func GeneratePeaks(ctx context.Context, inputPath string, durationSec float64, b
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start ffmpeg: %w", err)
 	}
-	errPipe := make(chan error, 1)
+	stderrCh := make(chan string, 1)
 	go func() {
 		data, _ := io.ReadAll(stderr)
-		errPipe <- fmt.Errorf("ffmpeg failed: %s", tail(string(data)))
+		stderrCh <- string(data)
 	}()
 
 	// Читаем сырой s16le PCM. Read может вернуть нечётное число байт —
@@ -150,16 +150,14 @@ loop:
 		flush()
 	}
 
-	if werr := <-errPipe; err == nil {
-		err = werr
-	}
-	if err == nil {
-		// Дожидаемся ffmpeg'а после чтения потока.
-		if werr := cmd.Wait(); werr != nil {
-			err = fmt.Errorf("ffmpeg wait: %w", werr)
-		}
-	} else {
-		_ = cmd.Wait() // уже ошибка чтения/ffmpeg — не затеняем её
+	// Статус выхода — единственный источник истины об ошибке; stderr из
+	// горутины — только диагностика. Дождаться горутину нужно в любом
+	// случае: она дочитывает stderr, и без её результата Wait может
+	// завершиться раньше, чем труба опустеет.
+	waitErr := cmd.Wait()
+	stderrText := <-stderrCh
+	if err == nil && waitErr != nil {
+		err = fmt.Errorf("ffmpeg failed: %w: %s", waitErr, tail(stderrText))
 	}
 	if err != nil {
 		return nil, err
