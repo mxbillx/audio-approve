@@ -6,11 +6,12 @@ import (
 	"net/http"
 
 	"github.com/mxbillx/audio-approve/pkg/middleware"
+	"github.com/mxbillx/audio-approve/pkg/router"
 	accesstoken "github.com/mxbillx/audio-approve/pkg/token/access_token"
 	"github.com/mxbillx/audio-approve/services/auth/internal/core/httputil"
 )
 
-// Handler — эндпоинты фичи: GET /auth/me (защищён access-токеном).
+// Handler — эндпоинты фичи: GET /api/v1/auth/me (защищён access-токеном).
 type Handler struct {
 	users *Repository
 }
@@ -19,12 +20,12 @@ func NewHandler(users *Repository) *Handler {
 	return &Handler{users: users}
 }
 
-// Register добавляет маршруты фичи в mux.
-func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /auth/me", h.me)
+// Register добавляет маршруты фичи в группу API.
+func (h *Handler) Register(api *router.Group) {
+	api.HandleFunc("GET", "/auth/me", h.me)
 }
 
-// meResponse — тело ответа GET /auth/me.
+// meResponse — тело ответа GET /api/v1/auth/me.
 type meResponse struct {
 	ID    string           `json:"id"`
 	Email string           `json:"email"`

@@ -5,3 +5,5 @@ bin/
 .DS_Store
 .env.dev
 .env.prod
+dev.enc.env
+prod.enc.env

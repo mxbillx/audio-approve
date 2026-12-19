@@ -55,6 +55,8 @@ const (
 	// Исходник не получен из S3: объекта нет либо скачать не удалось.
 	CodeSourceNotFound       ErrorCode = "source_not_found"
 	CodeSourceDownloadFailed ErrorCode = "source_download_failed"
+	// Исходник не прошёл проверку (формат, размер, длительность) — деталь в error_message.
+	CodeInvalidSource ErrorCode = "invalid_source"
 	// Этап обработки.
 	CodeLufsCheckFailed ErrorCode = "lufs_check_failed"
 	CodePeaksFailed     ErrorCode = "peaks_failed"
@@ -64,32 +66,3 @@ const (
 	CodeInternalPanic ErrorCode = "internal_panic"
 	CodeMaxDeliveries ErrorCode = "max_deliveries_exceeded"
 )
-
-// Джобы: очередь задач на нарезку (subject audio.jobs, стрим AUDIO_JOBS).
-
-// Job — единица работы в очереди задач. Содержит только meta: исходник
-// воркер скачивает из S3, временные файлы удаляет после обработки.
-type Job struct {
-	Meta *AudioMeta
-}
-
-// AudioMeta — проверенная метаинформация об аудиофайле, payload задачи
-// на нарезку. Сам файл в payload не передаётся: воркер берёт исходник
-// из S3 (raw/<AudioID>), поэтому задачу выполнит любой воркер и после
-// любого рестарта.
-type AudioMeta struct {
-	// DurationSec — длительность аудио в секундах (с дробной частью).
-	DurationSec float64
-	// FormatName — контейнер по версии ffprobe (например "mp3", "mov,mp4,m4a").
-	FormatName string
-	// AudioCodecs — кодеки всех аудиостримов (например ["flac"]).
-	AudioCodecs []string
-	// SizeBytes — фактический размер файла.
-	SizeBytes int64
-
-	// Идентификаторы и квота из проверенного upload JWT. Нужны дальше по
-	// конвейеру (префикс S3, события), чтобы не разбирать токен повторно.
-	UserID  string
-	RoomID  string
-	AudioID string
-}

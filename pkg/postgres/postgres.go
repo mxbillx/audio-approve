@@ -9,10 +9,20 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mxbillx/audio-approve/pkg/config"
 )
+
+// Querier — *pgxpool.Pool или pgx.Tx: один и тот же запрос работает и сам
+// по себе, и внутри транзакции. Так репозиторию одной фичи можно вызвать
+// запрос другой, не выходя из своей транзакции.
+type Querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
 
 // New создаёт pgxpool.Pool по cfg.DSN() и дожидается успешного Ping
 // (локально контейнер Postgres может стартовать чуть позже сервиса).

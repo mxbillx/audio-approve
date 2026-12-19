@@ -59,11 +59,13 @@ tasks:
       - 'sops exec-env {{.ENV_FILE}} "docker compose up -d postgres"'
       # 4. Запускаем одноразовый контейнер migrator (флаг --rm удалит его после отработки)
       - 'sops exec-env {{.ENV_FILE}} "docker compose up migrator"'
-      # 5. Рестарт сервисов работающих с postgres(пока только auth)
+      # 5. Рестарт сервисов, работающих с postgres
       - task: restart
         vars: { SERVICE: 'auth' }
+      - task: restart
+        vars: { SERVICE: 'rooms' }
 
-  upload_token:
-    desc: Выпустить тестовый upload-токен и напечатать его (ENV=prod — для прода)
+  transcode_token:
+    desc: Выпустить тестовый transcode-токен и напечатать его (ENV=prod — для прода)
     cmds:
-      - 'sops exec-env {{.ENV_FILE}} "go run ./services/upload_token/cmd"'
+      - 'sops exec-env {{.ENV_FILE}} "go run ./services/transcode_token/cmd"'

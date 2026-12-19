@@ -79,7 +79,7 @@ func probe(ctx context.Context, path string) (*ffProbeOutput, *ValidationError) 
 }
 
 // validateProbe применяет правила к результату ffprobe.
-// maxDurationSec — лимит длительности из upload JWT.
+// maxDurationSec — лимит длительности из задачи.
 func validateProbe(res *ffProbeOutput, maxDurationSec float64) *ValidationError {
 	if allowed, banned := formatAllowed(res.Format.FormatName); banned {
 		return fail(CodePlaylist, "playlist/probe format %q is forbidden", res.Format.FormatName)

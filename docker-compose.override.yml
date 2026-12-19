@@ -9,6 +9,14 @@ services:
         condition: service_started
         required: false
 
+  # rooms подписывает ссылки на загрузку и проверяет оригиналы (HEAD):
+  # без хранилища он не стартует.
+  rooms:
+    depends_on:
+      seaweedfs:
+        condition: service_started
+        required: false
+
   # Локальная замена Object Storage Cloud.ru: SeaweedFS в режиме
   # master + volume + filer + S3-шлюз в одном контейнере.
   # minio/minio удалён с Docker Hub в 2025, поэтому используется SeaweedFS.

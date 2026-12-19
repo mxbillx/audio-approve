@@ -61,14 +61,18 @@ type accessTokenBody struct {
 // cookieName — HttpOnly-cookie с refresh-токеном.
 const cookieName = "refresh_token"
 
-// refreshCookie — cookie на срок жизни refresh-токена. Path ограничен
-// /auth: токен нужен только refresh и logout. Secure — только по HTTPS,
+// cookiePath — Path refresh-cookie. Должен накрывать адреса refresh и logout
+// (группа /api/v1 в main + маршруты фичи session) и не больше: с остальными
+// запросами к API токен не уходит.
+const cookiePath = "/api/v1/auth"
+
+// refreshCookie — cookie на срок жизни refresh-токена. Secure — только по HTTPS,
 // SameSite=Lax — не уходит с запросами чужих сайтов (защита от CSRF).
 func refreshCookie(token string) *http.Cookie {
 	return &http.Cookie{
 		Name:     cookieName,
 		Value:    token,
-		Path:     "/auth",
+		Path:     cookiePath,
 		MaxAge:   int(refreshtoken.RefreshTTL.Seconds()),
 		HttpOnly: true,
 		Secure:   true,

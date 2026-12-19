@@ -1,37 +1,71 @@
 package login
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/mxbillx/audio-approve/pkg/mail"
+	"github.com/mxbillx/audio-approve/pkg/ratelimit"
+	"github.com/mxbillx/audio-approve/pkg/router"
 	"github.com/mxbillx/audio-approve/services/auth/internal/core/httputil"
 	"github.com/mxbillx/audio-approve/services/auth/internal/session"
 	"github.com/mxbillx/audio-approve/services/auth/internal/user"
 )
 
-// Handler — эндпоинты фичи: POST /auth/send-code и POST /auth/verify-code.
+// Лимиты публичных ручек входа — защита от спама и перебора. Счётчики в Redis
+// ведёт pkg/ratelimit, ключи: rl:<ручка>:<кого>.
+const (
+	// sendCodeIPKeyPrefix — rl:send-code:ip:<ip>: писем в час с одного адреса.
+	// Один источник не может разослать коды по многим ящикам.
+	sendCodeIPKeyPrefix = "rl:send-code:ip:"
+	sendCodeIPLimit     = 20
+	sendCodeWindow      = time.Hour
+
+	// sendCodeEmailKeyPrefix — rl:send-code:email:<email>: писем в сутки на
+	// адрес. Кулдаун 60 с один разрешает бомбить ящик целые сутки.
+	sendCodeEmailKeyPrefix = "rl:send-code:email:"
+	sendCodeEmailLimit     = 10
+	sendCodeDay            = 24 * time.Hour
+
+	// sendCodeGlobalKey — rl:send-code:global: писем в сутки на весь сервис.
+	// Потолок, который не пробить даже с многих адресов: рассылка спамера
+	// не сожжёт квоту почтового провайдера, и вход остаётся доступен честным.
+	sendCodeGlobalKey   = "rl:send-code:global"
+	sendCodeGlobalLimit = 100
+
+	// verifyCodeIPKeyPrefix — rl:verify-code:ip:<ip>: проверок кода в минуту
+	// с адреса. Сам код защищён тремя попытками и одноразовостью — лимит
+	// останавливает заливку ручки запросами.
+	verifyCodeIPKeyPrefix = "rl:verify-code:ip:"
+	verifyCodeIPLimit     = 30
+	verifyCodeWindow      = time.Minute
+)
+
+// Handler — эндпоинты фичи: POST /api/v1/auth/send-code и POST /api/v1/auth/verify-code.
 // Оба публичные: пользователь ещё не вошёл.
 type Handler struct {
 	codes    *Repository
 	users    *user.Repository
 	sessions *session.Service
 	mailer   mail.Sender
+	limits   *ratelimit.Limiter
 }
 
-func NewHandler(codes *Repository, users *user.Repository, sessions *session.Service, mailer mail.Sender) *Handler {
-	return &Handler{codes: codes, users: users, sessions: sessions, mailer: mailer}
+func NewHandler(codes *Repository, users *user.Repository, sessions *session.Service, mailer mail.Sender, limits *ratelimit.Limiter) *Handler {
+	return &Handler{codes: codes, users: users, sessions: sessions, mailer: mailer, limits: limits}
 }
 
-// Register добавляет маршруты фичи в mux.
-func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /auth/send-code", h.sendCode)
-	mux.HandleFunc("POST /auth/verify-code", h.verifyCode)
+// Register добавляет маршруты фичи в группу API.
+func (h *Handler) Register(api *router.Group) {
+	api.Public("POST", "/auth/send-code", h.sendCode)
+	api.Public("POST", "/auth/verify-code", h.verifyCode)
 }
 
-// sendCodeRequest, sendCodeResponse — запрос и ответ POST /auth/send-code.
+// sendCodeRequest, sendCodeResponse — запрос и ответ POST /api/v1/auth/send-code.
 type (
 	sendCodeRequest struct {
 		Email string `json:"email"`
@@ -54,6 +88,18 @@ func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	email, err := user.NormalizeEmail(req.Email)
 	if err != nil {
 		httputil.Error(w, http.StatusBadRequest, "invalid_email")
+		return
+	}
+
+	// Лимиты — до кулдауна и генерации: заблокированный запрос не должен
+	// ни тратить квоту почты, ни оставлять записи в Redis.
+	retryAfter, err := h.allowSendCode(r.Context(), r, email)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if retryAfter > 0 {
+		httputil.TooManyRequests(w, retryAfter)
 		return
 	}
 
@@ -87,6 +133,28 @@ func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// allowSendCode списывает попытку отправки кода с адреса, ящика и сервиса —
+// в этом порядке, чтобы заблокированный адрес не расходовал общие счётчики.
+// retryAfter > 0 — лимит исчерпан, столько ждать до конца окна.
+func (h *Handler) allowSendCode(ctx context.Context, r *http.Request, email string) (time.Duration, error) {
+	ip := h.limits.ClientIP(r)
+	for _, l := range []struct {
+		key    string
+		limit  int
+		window time.Duration
+	}{
+		{sendCodeIPKeyPrefix + ip, sendCodeIPLimit, sendCodeWindow},
+		{sendCodeEmailKeyPrefix + email, sendCodeEmailLimit, sendCodeDay},
+		{sendCodeGlobalKey, sendCodeGlobalLimit, sendCodeDay},
+	} {
+		allowed, retryAfter, err := h.limits.Allow(ctx, l.key, l.limit, l.window)
+		if err != nil || !allowed {
+			return retryAfter, err
+		}
+	}
+	return 0, nil
+}
+
 // deliverCode генерирует код, сохраняет его хеш и отправляет письмо.
 // Ошибка на любом шаге делает отправку несостоявшейся.
 func (h *Handler) deliverCode(r *http.Request, email string) error {
@@ -103,7 +171,7 @@ func (h *Handler) deliverCode(r *http.Request, email string) error {
 	return nil
 }
 
-// verifyRequest — тело POST /auth/verify-code.
+// verifyRequest — тело POST /api/v1/auth/verify-code.
 type verifyRequest struct {
 	Email string `json:"email"`
 	Code  string `json:"code"`
@@ -124,6 +192,16 @@ func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validCode(req.Code) {
 		httputil.Error(w, http.StatusBadRequest, "invalid_code")
+		return
+	}
+	allowed, retryAfter, err := h.limits.Allow(r.Context(),
+		verifyCodeIPKeyPrefix+h.limits.ClientIP(r), verifyCodeIPLimit, verifyCodeWindow)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if !allowed {
+		httputil.TooManyRequests(w, retryAfter)
 		return
 	}
 

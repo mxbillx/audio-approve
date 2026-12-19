@@ -5,13 +5,14 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/mxbillx/audio-approve/pkg/router"
 	refreshtoken "github.com/mxbillx/audio-approve/pkg/token/refresh_token"
 	"github.com/mxbillx/audio-approve/services/auth/internal/core/httputil"
 	"github.com/mxbillx/audio-approve/services/auth/internal/user"
 )
 
-// Handler — эндпоинты фичи: POST /auth/refresh (публичный — access-токен
-// к этому моменту мог истечь) и POST /auth/logout (защищён access-токеном).
+// Handler — эндпоинты фичи: POST /api/v1/auth/refresh (публичный — access-токен
+// к этому моменту мог истечь) и POST /api/v1/auth/logout (защищён access-токеном).
 type Handler struct {
 	sessions *Service
 	users    *user.Repository
@@ -21,10 +22,10 @@ func NewHandler(sessions *Service, users *user.Repository) *Handler {
 	return &Handler{sessions: sessions, users: users}
 }
 
-// Register добавляет маршруты фичи в mux.
-func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /auth/refresh", h.refresh)
-	mux.HandleFunc("POST /auth/logout", h.logout)
+// Register добавляет маршруты фичи в группу API.
+func (h *Handler) Register(api *router.Group) {
+	api.Public("POST", "/auth/refresh", h.refresh)
+	api.HandleFunc("POST", "/auth/logout", h.logout)
 }
 
 // refresh выдаёт новую пару токенов по refresh-токену из cookie.

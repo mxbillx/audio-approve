@@ -13,8 +13,10 @@ import (
 	"time"
 )
 
-// checkTimeout — жёсткий потолок на один запуск ffmpeg.
-const checkTimeout = 15 * time.Second
+// checkTimeout — жёсткий потолок на один запуск ffmpeg. ebur128 проходит
+// весь файл: 30-минутный трек на слабом ядре считается заметно дольше
+// пятиминутного, поэтому запас большой — как у нарезки.
+const checkTimeout = 2 * time.Minute
 
 // integratedRe ловит строку "I:         -14.2 LUFS" из summary ebur128.
 var integratedRe = regexp.MustCompile(`I:\s+(-?\d+\.?\d*)\s+LUFS`)

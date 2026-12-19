@@ -5,16 +5,16 @@ import "testing"
 // baseEnv — обязательные переменные Common, без которых Parse падает.
 func baseEnv() map[string]string {
 	return map[string]string{
-		"UPLOAD_TOKEN":      "u",
+		"TRANSCODE_TOKEN":   "t",
 		"JWT_TOKEN":         "j",
 		"S3_ENDPOINT":       "seaweedfs:8333",
 		"S3_ACCESS_KEY":     "a",
 		"S3_SECRET_KEY":     "s",
 		"NATS_TOKEN":        "n",
 		"REDIS_PASSWORD":    "rpass",
-		"POSTGRES_USER":     "wavesync",
+		"POSTGRES_USER":     "audioapprove",
 		"POSTGRES_PASSWORD": "pgpass",
-		"POSTGRES_DB":       "wavesync",
+		"POSTGRES_DB":       "audioapprove",
 		"MAIL_API_URL":      "https://api.dashamail.com/v2",
 		"MAIL_API_KEY":      "key",
 	}
@@ -28,13 +28,13 @@ func TestPostgresConfigDSN(t *testing.T) {
 	}{
 		{
 			name: "обычный пароль и sslmode=disable",
-			cfg:  PostgresConfig{Host: "postgres", Port: "5432", User: "wavesync", Password: "secret", DB: "wavesync"},
-			want: "postgres://wavesync:secret@postgres:5432/wavesync?sslmode=disable",
+			cfg:  PostgresConfig{Host: "postgres", Port: "5432", User: "audioapprove", Password: "secret", DB: "audioapprove"},
+			want: "postgres://audioapprove:secret@postgres:5432/audioapprove?sslmode=disable",
 		},
 		{
 			name: "спецсимволы в пароле экранируются",
-			cfg:  PostgresConfig{Host: "postgres", Port: "5432", User: "wavesync", Password: "p@ss:/w%rd", DB: "wavesync"},
-			want: "postgres://wavesync:p%40ss%3A%2Fw%25rd@postgres:5432/wavesync?sslmode=disable",
+			cfg:  PostgresConfig{Host: "postgres", Port: "5432", User: "audioapprove", Password: "p@ss:/w%rd", DB: "audioapprove"},
+			want: "postgres://audioapprove:p%40ss%3A%2Fw%25rd@postgres:5432/audioapprove?sslmode=disable",
 		},
 	}
 
@@ -64,7 +64,7 @@ func TestParseRedisAndPostgresDefaults(t *testing.T) {
 	if cfg.Redis.Addr != "redis:6379" || cfg.Redis.DB != 0 || cfg.Redis.Password != "rpass" {
 		t.Errorf("Redis = %+v, want addr=redis:6379 db=0 password=rpass", cfg.Redis)
 	}
-	wantDSN := "postgres://wavesync:pgpass@postgres:5432/wavesync?sslmode=disable"
+	wantDSN := "postgres://audioapprove:pgpass@postgres:5432/audioapprove?sslmode=disable"
 	if got := cfg.Postgres.DSN(); got != wantDSN {
 		t.Errorf("Postgres.DSN() = %q, want %q", got, wantDSN)
 	}

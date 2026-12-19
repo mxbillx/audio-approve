@@ -9,20 +9,28 @@ import (
 // монорепо: хранилище, NATS, Redis, Postgres, почта и общие токены. Сервис
 // встраивает её в свой Config и добавляет только своё (порт, воркеры и т.п.).
 type Common struct {
-	// UploadToken — HMAC-ключ upload JWT: подписывают сервисы, отдающие
-	// загрузку, проверяет transcoder.
-	UploadToken string `env:"UPLOAD_TOKEN,required"`
-	// JWTToken — HMAC-ключ access и refresh JWT (pkg/token): выдаёт auth,
-	// проверяют сервисы, принимающие пользовательские запросы.
+	// TranscodeToken — HMAC-ключ transcode JWT (pkg/token/transcode_token):
+	// подписывает rooms, выдающий presigned URL загрузки, он же и проверяет
+	// при подтверждении загрузки. Воркерам лимиты уходят уже внутри задачи.
+	TranscodeToken string `env:"TRANSCODE_TOKEN,required"`
+	// JWTToken — HMAC-ключ access, refresh и guest JWT (pkg/token): выдаёт auth
+	// (access, refresh) и rooms (guest), проверяют сервисы, принимающие
+	// пользовательские запросы.
 	JWTToken string `env:"JWT_TOKEN,required"`
+	// TrustProxy — сервис стоит за доверенным реверс-прокси (nginx, Caddy):
+	// адрес клиента для rate limit берём из X-Real-IP / X-Forwarded-For, иначе
+	// все клиенты сливаются в адрес прокси и лимит по IP становится общим.
+	// Включать только когда до сервиса иначе как через прокси не достучаться:
+	// эти заголовки клиент подделывает сам.
+	TrustProxy bool `env:"TRUST_PROXY_HEADERS" envDefault:"false"`
 	// S3 — параметры S3-совместимого хранилища (SeaweedFS локально,
 	// Object Storage Cloud.ru в проде).
 	S3 S3Config
 	// NATS — параметры подключения к NATS для публикации событий.
-	// Subjects событий и задач — не окружение, а константы в pkg/nats/audio.
+	// Subjects событий и задач — не окружение, а константы в pkg/nats.
 	NATS NATSConfig
 	// Redis — параметры подключения к Redis (одноразовые коды и сессии входа,
-	// бан использованных upload-токенов).
+	// rate limit публичных эндпоинтов).
 	Redis RedisConfig
 	// Postgres — параметры подключения к Postgres.
 	Postgres PostgresConfig
@@ -32,10 +40,15 @@ type Common struct {
 
 // S3Config — параметры подключения к S3 отдельными значениями.
 type S3Config struct {
-	Endpoint         string `env:"S3_ENDPOINT,required"`
+	Endpoint string `env:"S3_ENDPOINT,required"`
+	// PublicEndpoint — адрес хранилища, доступный браузеру: им подписываются
+	// presigned URL (подпись привязана к хосту). Локально клиент кладёт файл в
+	// 127.0.0.1:8333, а не в seaweedfs:8333; пусто — тот же адрес, что Endpoint
+	// (прод, где он один на всех).
+	PublicEndpoint   string `env:"S3_PUBLIC_ENDPOINT"`
 	AccessKey        string `env:"S3_ACCESS_KEY,required"`
 	SecretKey        string `env:"S3_SECRET_KEY,required"`
-	Bucket           string `env:"S3_BUCKET" envDefault:"bucket-wavesync"`
+	Bucket           string `env:"S3_BUCKET" envDefault:"bucket-audioapprove"`
 	Region           string `env:"S3_REGION" envDefault:"ru-central-1"` // регион SigV4; Cloud.ru требует ru-central-1
 	UseSSL           bool   `env:"S3_USE_SSL" envDefault:"false"`
 	AutoCreateBucket bool   `env:"S3_AUTO_CREATE_BUCKET" envDefault:"false"` // локальная разработка (SeaweedFS пустой)

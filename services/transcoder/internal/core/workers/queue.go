@@ -1,25 +1,19 @@
-// JetStream-очередь задач: HTTP-хендлер публикует Job в стрим,
-// воркеры разбирают его pull-консьюмером с durable-консьюмером.
+// JetStream-очередь задач: rooms публикует задачи в стрим AUDIO_JOBS,
+// воркеры разбирают их pull-консьюмером с durable-консьюмером.
 package workers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/mxbillx/audio-approve/pkg/nats/audio"
 )
 
 const (
-	// streamMaxAge — сколько невзятая задача живёт в стриме (MaxAge).
-	// Используется и для очистки временных каталогов при старте пула:
-	// задача старше этого срока мертва, её временные файлы — тоже.
-	streamMaxAge = time.Hour
 	// jobsDurable — durable-консьюмер; воркеры делят его конкурентно.
 	jobsDurable = "transcoder-workers"
 	// ackWait — сколько сервер ждёт ack. Должен быть заметно больше
@@ -29,15 +23,9 @@ const (
 	// по OOM/SIGKILL на битом файле, не должен зациклить ределивери.
 	// Дальше сообщение глушится, а audio.failed шлёт watcher advisory.
 	maxDeliver = 2
-	// maxMsgs — жёсткий потолок размера очереди: защита диска от
-	// переполнения при недоступных воркерах. Излишек отбрасывается
-	// с наиболее старых сообщений.
-	maxMsgs = 1000
 	// fetchWait — потолок ожидания в cons.Fetch: пустая очередь — это
 	// норма, выходим из ожидания, чтобы проверить stopCh.
 	fetchWait = 2 * time.Second
-	// pubTimeout — потолок ожидания ack сервера при публикации задачи.
-	pubTimeout = 5 * time.Second
 	// inactiveThreshold — консьюмер без fetch-активности столько времени
 	// удаляется сервером (при следующем запуске воркеры пересоздадут его).
 	// Держим заметно больше AckWait и окна рестарта/деплоя.
@@ -46,28 +34,17 @@ const (
 	// об исчерпании MaxDeliver. Без него advisory публикуется в Core NATS
 	// (fire-and-forget) и теряется, если transcoder в этот момент перезапускается.
 	jobsAdvisoryStream = "AUDIO_JOBS_ADVISORY"
+	// advisoryMaxMsgs — потолок размера стрима advisory: столько мёртвых
+	// задач не скапливается и за сутки (MaxAge стрима).
+	advisoryMaxMsgs = 1000
 )
 
 // advisoryMaxDeliveriesSubject — точный subject advisory-события об исчерпании
 // MaxDeliver для нашего консьюмера (io.nats.jetstream.advisory.v1.max_deliver).
 const advisoryMaxDeliveriesSubject = "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES." + audio.JobsStream + "." + jobsDurable
 
-// streamConfig — единое описание стрима очереди: используется и при
-// создании, и при обновлении, чтобы конфигурация не расходилась.
-func streamConfig(subject string) jetstream.StreamConfig {
-	return jetstream.StreamConfig{
-		Name:      audio.JobsStream,
-		Subjects:  []string{subject},
-		Storage:   jetstream.FileStorage,
-		Retention: jetstream.WorkQueuePolicy,
-		// Невзятая задача старше часа мертва: результат уже никто не ждёт.
-		// Исходник при этом остаётся в S3 (raw/).
-		MaxAge:  streamMaxAge,
-		MaxMsgs: maxMsgs,
-	}
-}
-
-// consumerConfig — единое описание durable pull-консьюмера.
+// consumerConfig — единое описание durable pull-консьюмера: без фильтра по
+// subject, он получает все задачи стрима, воркер разводит их по subject.
 func consumerConfig() jetstream.ConsumerConfig {
 	return jetstream.ConsumerConfig{
 		Durable:           jobsDurable,
@@ -77,38 +54,6 @@ func consumerConfig() jetstream.ConsumerConfig {
 		MaxDeliver:        maxDeliver,
 		InactiveThreshold: inactiveThreshold,
 	}
-}
-
-// ensureJobsStream создаёт стрим очереди или приводит существующий
-// к текущей конфигурации: изменения применяются при каждом старте.
-// Retention через UpdateStream менять нельзя — при расхождении стрим
-// пересоздаётся (незаконченные задачи при этом теряются).
-func ensureJobsStream(ctx context.Context, js jetstream.JetStream, subject string) error {
-	cfg := streamConfig(subject)
-	// Stream возвращает ошибки ErrStreamNotFound, если стрима нет.
-	strm, err := js.Stream(ctx, audio.JobsStream)
-	switch {
-	case errors.Is(err, jetstream.ErrStreamNotFound):
-		if _, err := js.CreateStream(ctx, cfg); err != nil {
-			return fmt.Errorf("add stream %s: %w", audio.JobsStream, err)
-		}
-		return nil
-	case err != nil:
-		return fmt.Errorf("stream info %s: %w", audio.JobsStream, err)
-	case strm.CachedInfo().Config.Retention != cfg.Retention:
-		// Старый стрим с другой политикой хранения: удалить и создать заново.
-		if err := js.DeleteStream(ctx, audio.JobsStream); err != nil {
-			return fmt.Errorf("delete stream %s: %w", audio.JobsStream, err)
-		}
-		if _, err := js.CreateStream(ctx, cfg); err != nil {
-			return fmt.Errorf("recreate stream %s: %w", audio.JobsStream, err)
-		}
-		return nil
-	}
-	if _, err := js.UpdateStream(ctx, cfg); err != nil {
-		return fmt.Errorf("update stream %s: %w", audio.JobsStream, err)
-	}
-	return nil
 }
 
 // ensureConsumer создаёт durable pull-консьюмер с явным ack или обновляет
@@ -141,8 +86,8 @@ func advisoryStreamConfig() jetstream.StreamConfig {
 		Name:     jobsAdvisoryStream,
 		Subjects: []string{advisoryMaxDeliveriesSubject},
 		Storage:  jetstream.FileStorage,
-		MaxAge:   streamMaxAge,
-		MaxMsgs:  maxMsgs,
+		MaxAge:   audio.JobsMaxAge,
+		MaxMsgs:  advisoryMaxMsgs,
 	}
 }
 
@@ -154,29 +99,4 @@ func ensureAdvisoryStream(ctx context.Context, js jetstream.JetStream) (jetstrea
 		return nil, fmt.Errorf("ensure advisory stream %s: %w", jobsAdvisoryStream, err)
 	}
 	return strm, nil
-}
-
-// enqueue публикует задачу в стрим и ждёт ack сервера. ErrQueueFull —
-// стрим забит лимитами или NATS не ответил (можно повторить позже),
-// ErrPublishFailed — прочий сбой публикации; ErrPoolStopped сюда не
-// попадает — это состояние Pool.Submit, а не очереди.
-func enqueue(ctx context.Context, js jetstream.JetStream, subject string, j audio.Job) error {
-	data, err := json.Marshal(j)
-	if err != nil {
-		return fmt.Errorf("%w: marshal job: %v", ErrPublishFailed, err)
-	}
-	ctx, cancel := context.WithTimeout(ctx, pubTimeout)
-	defer cancel()
-	if _, err := js.Publish(ctx, subject, data); err != nil {
-		switch {
-		case errors.Is(err, jetstream.ErrMaxBytesExceeded), errors.Is(err, jetstream.ErrStreamMessageExceedsMaximum),
-			errors.Is(err, nats.ErrTimeout), errors.Is(err, nats.ErrNoResponders):
-			// Лимиты стрима / бэкпрессия / NATS недоступен в этот момент —
-			// клиент может повторить позже.
-			return fmt.Errorf("%w: %v", ErrQueueFull, err)
-		default:
-			return fmt.Errorf("%w: %v", ErrPublishFailed, err)
-		}
-	}
-	return nil
 }

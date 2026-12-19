@@ -9,22 +9,20 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mxbillx/audio-approve/pkg/middleware"
 	"github.com/mxbillx/audio-approve/pkg/nats/audio"
-	pkgredis "github.com/mxbillx/audio-approve/pkg/redis"
 	"github.com/mxbillx/audio-approve/pkg/storage"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_cutter"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_security"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/core/config"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/core/workers"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/lufs_checker"
-	"github.com/mxbillx/audio-approve/services/transcoder/internal/upload"
 )
 
-// shutdownTimeout — потолок на завершение активных HTTP-загрузок при SIGTERM.
-// Вместе с drainTimeout (30s), abortTimeout (10s) и NATS drain (5s) укладывается
+// shutdownTimeout — потолок на завершение HTTP при SIGTERM. Кроме healthz
+// запросов нет: всю работу держат воркеры, их дожидается pool.Stop —
+// drain (30s), отмена/Nak (10s) и NATS drain (5s) укладываются
 // в stop_grace_period: 75s в docker-compose.yml.
-const shutdownTimeout = 15 * time.Second
+const shutdownTimeout = 5 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -41,28 +39,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	validator := audio_security.NewValidator()
-
 	s3Client, err := storage.New(ctx, cfg.S3)
 	if err != nil {
 		return err
 	}
-
-	rdb, err := pkgredis.New(ctx, cfg.Redis)
-	if err != nil {
-		return fmt.Errorf("connect redis: %w", err)
-	}
-	defer rdb.Close()
-
-	tokenStore, err := upload.NewTokenStore(rdb)
-	if err != nil {
-		return fmt.Errorf("create token store: %w", err)
-	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
 
 	pub, err := audio.Connect(cfg.NATS.URL, cfg.NATS.Token)
 	if err != nil {
@@ -70,24 +50,24 @@ func run() error {
 	}
 	defer pub.Close()
 
-	// Пул переживает HTTP-запросы: при остановке дожидается уже взятых задач.
-	pool, err := workers.New(cfg.Workers, pub.JetStream(), audio.JobsSubject,
-		pub, lufs_checker.NewChecker(), audio_cutter.NewCutter(), s3Client)
+	// Пул читает задачи rooms из NATS (нарезка исходника, удаление файлов):
+	// загрузки в сервис больше не приходят, исходник воркер берёт из S3.
+	// При остановке пул дожидается уже взятых задач.
+	pool, err := workers.New(cfg.Workers, pub, audio_security.NewValidator(), lufs_checker.NewChecker(), audio_cutter.NewCutter(), s3Client)
 	if err != nil {
 		return fmt.Errorf("create worker pool: %w", err)
 	}
 	defer pool.Stop()
 
-	upload.NewHandler(cfg.UploadToken, tokenStore, validator, pool, s3Client).Register(mux)
-
-	// Загрузка — только с access-токеном пользователя (Authorization: Bearer)
-	// помимо одноразового X-Upload-Token. Проверка локальная, без обращения к
-	// auth; всё, что не перечислено в Public, защищено.
-	handler := middleware.NewAuth(cfg.JWTToken, middleware.Public("GET /healthz")).Wrap(mux)
+	// HTTP здесь только для healthz: публичных эндпоинтов у transcoder нет.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
-		Handler:           handler,
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -105,15 +85,11 @@ func run() error {
 
 	log.Println("shutting down...")
 
-	// Порядок остановки важен: сначала HTTP (новые задачи не приходят),
-	// затем pool.Stop() — дорабатывающие воркеры публикуют события, и
-	// только потом pub.Close() (Drain) — иначе audio.Ready уйдёт в закрытый
-	// NATS. Выполняется в порядке defer (LIFO): srv.Shutdown -> pool.Stop
-	// -> pub.Close.
+	// Порядок остановки важен: сначала HTTP, затем pool.Stop() —
+	// дорабатывающие воркеры публикуют события, и только потом pub.Close()
+	// (Drain) — иначе audio.Ready уйдёт в закрытый NATS. Выполняется в
+	// порядке defer (LIFO): srv.Shutdown -> pool.Stop -> pub.Close.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return err
-	}
-	return nil
+	return srv.Shutdown(shutdownCtx)
 }

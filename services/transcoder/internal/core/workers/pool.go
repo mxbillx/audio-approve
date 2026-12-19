@@ -1,8 +1,9 @@
-// Package workers — фиксированный пул воркеров для фоновой обработки
-// загруженных аудио: скачивание исходника из S3 -> lufs -> нарезка ->
-// выгрузка в S3 -> события в NATS. Очередь задач живёт в NATS JetStream
-// (subject audio.jobs): задачи переживают рестарт NATS, свободный воркер
-// берёт следующую pull-запросом.
+// Package workers — фиксированный пул воркеров для фоновой обработки аудио.
+// Очередь задач живёт в NATS JetStream (стрим AUDIO_JOBS): задачи переживают
+// рестарт NATS, свободный воркер берёт следующую pull-запросом. Задачи
+// ставит rooms: нарезка загруженного исходника и удаление файлов версий.
+// Нарезка — это скачивание исходника из S3 -> проверка -> lufs -> нарезка ->
+// выгрузка в S3 -> события в NATS.
 package workers
 
 import (
@@ -47,19 +48,12 @@ const maxAckPending = 8
 // реально дошло до сервера до завершения горутины.
 const ackTimeout = 5 * time.Second
 
+// nakDelay — пауза перед повтором задачи на удаление, которой не вышло
+// убрать файлы: у S3 должно быть время подняться.
+const nakDelay = 5 * time.Second
+
 // setupTimeout — потолок на создание стрима/консьюмера при старте пула.
 const setupTimeout = 10 * time.Second
-
-var (
-	// ErrPoolStopped — Submit после Stop: задача не принята, сервис останавливается.
-	ErrPoolStopped = errors.New("worker pool is stopped")
-	// ErrQueueFull — очередь временно забита или NATS не ответил на ack:
-	// задача не принята, можно повторить с задержкой.
-	ErrQueueFull = errors.New("job queue is full, retry later")
-	// ErrPublishFailed — публикация задачи не удалась по не-временной
-	// причине (битый payload, отказ сервера): повтор не гарантирован.
-	ErrPublishFailed = errors.New("job publish failed")
-)
 
 // maxDeliveriesAdvisory — полезная нагрузка advisory-события
 // $JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.AUDIO_JOBS.transcoder-workers
@@ -74,39 +68,40 @@ type maxDeliveriesAdvisory struct {
 // приём задач, в пределах drainTimeout дожидается завершения уже взятых,
 // а зависшие отменяет и возвращает в очередь через Nak.
 type Pool struct {
-	js      jetstream.JetStream
-	subject string
+	js jetstream.JetStream
 
-	baseCtx  context.Context
-	cancelFn context.CancelFunc
-
+	baseCtx   context.Context
+	cancelFn  context.CancelFunc
 	drainWait time.Duration
 	abortWait time.Duration
 
-	wg      sync.WaitGroup
-	stopMu  sync.Mutex
-	stopCh  chan struct{}
-	stopped bool
+	wg       sync.WaitGroup
+	stopOnce sync.Once
+	stopCh   chan struct{}
 
-	pub    *nats.Publisher
-	lufs   *lufs_checker.Checker
-	cutter *audio_cutter.Cutter
-	store  *pkgstorage.Client
+	pub       *nats.Publisher
+	validator *audio_security.Validator
+	lufs      *lufs_checker.Checker
+	cutter    *audio_cutter.Cutter
+	store     *pkgstorage.Client
 }
 
-// New создаёт JetStream-стрим и durable-консьюмер очереди задач, дочитывает
+// New создаёт JetStream-стрим очереди и durable-консьюмер, дочитывает
 // пропущенные advisory об исчерпании MaxDeliver и запускает n воркеров.
-func New(n int, js jetstream.JetStream, jobsSubject string, pub *nats.Publisher, l *lufs_checker.Checker, c *audio_cutter.Cutter, s *pkgstorage.Client) (*Pool, error) {
+func New(n int, pub *nats.Publisher, v *audio_security.Validator, l *lufs_checker.Checker, c *audio_cutter.Cutter, s *pkgstorage.Client) (*Pool, error) {
 	// Остатки временных каталогов от предыдущих запусков — мусор: под каждую
 	// задачу воркер создаёт свой каталог, старые никто не дочитает.
 	// Best-effort: сбой очистки сервис не останавливает.
-	audio_cutter.CleanupStale(streamMaxAge)
-	audio_security.CleanupStale(streamMaxAge)
+	audio_cutter.CleanupStale(audio.JobsMaxAge)
+	audio_security.CleanupStale(audio.JobsMaxAge)
 
+	js := pub.JetStream()
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
 	defer cancel()
-	if err := ensureJobsStream(ctx, js, jobsSubject); err != nil {
-		return nil, err
+	// Стим и конфигурация — общие с rooms, который ставит задачи: обе стороны
+	// приводят его к одному описанию в pkg/nats/audio.
+	if err := audio.EnsureJobsStream(ctx, pub); err != nil {
+		return nil, fmt.Errorf("ensure stream %s: %w", audio.JobsStream, err)
 	}
 	advStrm, err := ensureAdvisoryStream(ctx, js)
 	if err != nil {
@@ -128,13 +123,13 @@ func New(n int, js jetstream.JetStream, jobsSubject string, pub *nats.Publisher,
 	baseCtx, cancelJobs := context.WithCancel(context.Background())
 	p := &Pool{
 		js:        js,
-		subject:   jobsSubject,
 		baseCtx:   baseCtx,
 		cancelFn:  cancelJobs,
 		drainWait: drainTimeout,
 		abortWait: abortTimeout,
 		stopCh:    make(chan struct{}),
 		pub:       pub,
+		validator: v,
 		lufs:      l,
 		cutter:    c,
 		store:     s,
@@ -165,7 +160,7 @@ func New(n int, js jetstream.JetStream, jobsSubject string, pub *nats.Publisher,
 // все advisory об исчерпании MaxDeliver, пришедшие во время простоя/рестарта
 // transcoder. Для каждого ещё живого задания вызывает onExhausted и удаляет
 // его из AUDIO_JOBS; обработанный advisory удаляется из AUDIO_JOBS_ADVISORY.
-func reconcileMaxDeliveries(ctx context.Context, advStrm, jobsStrm jetstream.Stream, onExhausted func(*audio.AudioMeta)) error {
+func reconcileMaxDeliveries(ctx context.Context, advStrm, jobsStrm jetstream.Stream, onExhausted func(audio.TranscodeJob)) error {
 	info, err := advStrm.Info(ctx)
 	if err != nil {
 		return fmt.Errorf("advisory stream info %s: %w", jobsAdvisoryStream, err)
@@ -199,7 +194,7 @@ func reconcileMaxDeliveries(ctx context.Context, advStrm, jobsStrm jetstream.Str
 // из AUDIO_JOBS, вызывает onExhausted и удаляет мёртвое сообщение из очереди.
 // Возвращает true, если advisory можно удалять (обработано, уже удалено ранее
 // или безнадёжно битое); false — при временной ошибке чтения/удаления.
-func handleMaxDeliveriesPayload(ctx context.Context, jobsStrm jetstream.Stream, data []byte, onExhausted func(*audio.AudioMeta)) bool {
+func handleMaxDeliveriesPayload(ctx context.Context, jobsStrm jetstream.Stream, data []byte, onExhausted func(audio.TranscodeJob)) bool {
 	var adv maxDeliveriesAdvisory
 	if err := json.Unmarshal(data, &adv); err != nil {
 		log.Printf("max deliveries advisory: bad payload: %v", err)
@@ -219,12 +214,18 @@ func handleMaxDeliveriesPayload(ctx context.Context, jobsStrm jetstream.Stream, 
 		return false
 	}
 
-	var j audio.Job
-	if err := json.Unmarshal(raw.Data, &j); err != nil || j.Meta == nil {
-		log.Printf("max deliveries advisory: malformed job %d: %v", adv.StreamSeq, err)
+	// audio.failed шлём только для задачи на нарезку: у удаления файлов нет
+	// события, его провал виден в логе.
+	if raw.Subject == audio.TranscodeJobsSubject {
+		var job audio.TranscodeJob
+		if err := json.Unmarshal(raw.Data, &job); err != nil || job.AudioID == "" {
+			log.Printf("max deliveries advisory: malformed job %d: %v", adv.StreamSeq, err)
+		} else {
+			log.Printf("audio %s: exhausted max deliveries, marking failed", job.AudioID)
+			onExhausted(job)
+		}
 	} else {
-		log.Printf("audio %s: exhausted max deliveries, marking failed", j.Meta.AudioID)
-		onExhausted(j.Meta)
+		log.Printf("max deliveries advisory: %s job %d abandoned", raw.Subject, adv.StreamSeq)
 	}
 
 	// В WorkQueuePolicy сообщение после MaxDeliver остаётся в стриме —
@@ -253,7 +254,7 @@ func (p *Pool) watchMaxDeliveries() error {
 	if err != nil {
 		return fmt.Errorf("subscribe max deliveries advisory: %w", err)
 	}
-	// Чистая подписка на advisory — соединение закрывает её само через Close,
+	// Чистая подписка на advisory — соединение закрывает её сама через Close,
 	// но явная автоочистка при завершении воркеров не помешает.
 	p.wg.Add(1)
 	go func() {
@@ -264,24 +265,12 @@ func (p *Pool) watchMaxDeliveries() error {
 	return nil
 }
 
-// Submit публикует задачу в очередь без ожидания свободного воркера.
-// Задача не принята — ответственность за meta остаётся на вызывающем.
-func (p *Pool) Submit(j audio.Job) error {
-	p.stopMu.Lock()
-	if p.stopped {
-		p.stopMu.Unlock()
-		return ErrPoolStopped
-	}
-	p.stopMu.Unlock()
-	return enqueue(context.Background(), p.js, p.subject, j)
-}
-
 // Stop прекращает приём задач и дожидается завершения уже взятых в пределах
 // drainWait. Если какая-то задача не успела завершиться, отменяет её контекст
 // (воркер вернёт сообщение в очередь через Nak без audio.failed) и ждёт
-// уборки не дольше abortWait. Вызывается один раз.
+// уборки не дольше abortWait. Повторные вызовы ничего не делают.
 func (p *Pool) Stop() {
-	p.stop()
+	p.stopOnce.Do(func() { close(p.stopCh) })
 	if p.drainWait <= 0 {
 		p.drainWait = drainTimeout
 	}
@@ -308,16 +297,6 @@ func (p *Pool) Stop() {
 	case <-time.After(p.abortWait):
 		log.Printf("workers: abort timeout (%v) expired, proceeding with shutdown", p.abortWait)
 	}
-}
-
-func (p *Pool) stop() {
-	p.stopMu.Lock()
-	defer p.stopMu.Unlock()
-	if p.stopped {
-		return
-	}
-	p.stopped = true
-	close(p.stopCh)
 }
 
 // worker в цикле забирает по одной задаче из очереди, пока не придёт
@@ -351,34 +330,70 @@ func (p *Pool) worker(n int, cons jetstream.Consumer) {
 	}
 }
 
-// handle разбирает сообщение, обрабатывает и закрывает его ack'ом
-// (в любом обычном исходе — фейл уже опубликован событием audio.failed),
-// либо возвращает в очередь через Nak при прерывании по остановке сервиса.
+// handle разводит задачу по subject, которым её опубликовал rooms.
 func (p *Pool) handle(n int, msg jetstream.Msg) {
-	var j audio.Job
-	if err := json.Unmarshal(msg.Data(), &j); err != nil || j.Meta == nil {
+	switch msg.Subject() {
+	case audio.TranscodeJobsSubject:
+		p.handleTranscode(n, msg)
+	case audio.FileDeleteJobsSubject:
+		p.handleFileDelete(n, msg)
+	default:
+		log.Printf("worker-%d: unknown job subject %q", n, msg.Subject())
+		p.term(n, msg)
+	}
+}
+
+// handleTranscode закрывает задачу на нарезку ack'ом (в любом обычном исходе —
+// фейл уже опубликован событием audio.failed), либо возвращает её в очередь
+// через Nak при прерывании по остановке сервиса.
+func (p *Pool) handleTranscode(n int, msg jetstream.Msg) {
+	var job audio.TranscodeJob
+	if err := json.Unmarshal(msg.Data(), &job); err != nil || !validTranscodeJob(job) {
 		// Битое сообщение не имеет шансов — глушим навсегда.
-		log.Printf("worker-%d: malformed job message: %v", n, err)
-		if err := msg.Term(); err != nil {
-			log.Printf("worker-%d: term: %v", n, err)
-		}
+		log.Printf("worker-%d: malformed transcode job: %v", n, err)
+		p.term(n, msg)
 		return
 	}
-	if p.process(n, j) {
+	if p.process(n, job) {
 		// Задача прервана из-за остановки сервиса — возвращаем в очередь сразу,
 		// не публикуя audio.failed и не дожидаясь AckWait.
-		if err := msg.Nak(); err != nil {
-			log.Printf("worker-%d: nak: %v", n, err)
-		} else if p.pub != nil && p.pub.Conn() != nil {
-			if err := p.pub.Conn().FlushTimeout(ackTimeout); err != nil {
-				log.Printf("worker-%d: flush nak: %v", n, err)
-			}
-		}
+		p.nak(n, msg, 0)
 		return
 	}
-	// DoubleAck — аналог AckSync из legacy API: дожидаемся подтверждения
-	// сервера, чтобы задача не ушла в ределивери, если сервис завершится
-	// сразу после обработки.
+	p.ack(n, msg)
+}
+
+// handleFileDelete убирает файлы версий из S3. Не вышло — задача возвращается
+// в очередь: иначе файлы остались бы в хранилище навсегда.
+func (p *Pool) handleFileDelete(n int, msg jetstream.Msg) {
+	var job audio.FileDeleteJob
+	if err := json.Unmarshal(msg.Data(), &job); err != nil {
+		log.Printf("worker-%d: malformed file delete job: %v", n, err)
+		p.term(n, msg)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(p.baseCtx, jobTimeout)
+	defer cancel()
+	if err := storage.RemoveFiles(ctx, p.store, job.Files); err != nil {
+		log.Printf("worker-%d: delete job %s: %v", n, job.JobID, err)
+		p.nak(n, msg, nakDelay)
+		return
+	}
+	log.Printf("worker-%d: delete job %s done files=%d", n, job.JobID, len(job.Files))
+	p.ack(n, msg)
+}
+
+// validTranscodeJob сообщает, что в задаче есть всё, что нужно воркеру.
+func validTranscodeJob(job audio.TranscodeJob) bool {
+	return job.AudioID != "" && job.S3OriginalKey != "" && job.S3StreamPrefix != "" &&
+		job.MaxUploadBytes > 0 && job.MaxDurationSec > 0
+}
+
+// ack закрывает успешно обработанное сообщение. DoubleAck — аналог AckSync
+// из legacy API: дожидаемся подтверждения сервера, чтобы задача не ушла
+// в ределивери, если сервис завершится сразу после обработки.
+func (p *Pool) ack(n int, msg jetstream.Msg) {
 	ctx, cancel := context.WithTimeout(context.Background(), ackTimeout)
 	defer cancel()
 	if err := msg.DoubleAck(ctx); err != nil {
@@ -388,16 +403,37 @@ func (p *Pool) handle(n int, msg jetstream.Msg) {
 	}
 }
 
-// process — конвейер одного аудио: скачивание исходника из S3 -> lufs -> пики
-// -> нарезка -> выгрузка в S3 -> события в NATS. Любой шаг упал — audio.failed
-// с кодом шага, временные каталоги в любом случае удаляются. Возвращает true,
-// если обработка прервана остановкой пула (тогда audio.failed не шлём).
-func (p *Pool) process(n int, j audio.Job) (interrupted bool) {
-	meta := j.Meta
-	if meta == nil {
-		return false
+// nak возвращает сообщение в очередь (delay — пауза перед повторной
+// доставкой) и ждёт, пока запрос уйдёт на сервер.
+func (p *Pool) nak(n int, msg jetstream.Msg, delay time.Duration) {
+	var err error
+	if delay > 0 {
+		err = msg.NakWithDelay(delay)
+	} else {
+		err = msg.Nak()
 	}
+	if err != nil {
+		log.Printf("worker-%d: nak: %v", n, err)
+	} else if p.pub != nil && p.pub.Conn() != nil {
+		if err := p.pub.Conn().FlushTimeout(ackTimeout); err != nil {
+			log.Printf("worker-%d: flush nak: %v", n, err)
+		}
+	}
+}
 
+// term глушит сообщение навсегда.
+func (p *Pool) term(n int, msg jetstream.Msg) {
+	if err := msg.Term(); err != nil {
+		log.Printf("worker-%d: term: %v", n, err)
+	}
+}
+
+// process — конвейер одного аудио: скачивание исходника из S3 -> проверка ->
+// lufs -> пики -> нарезка -> выгрузка в S3 -> события в NATS. Любой шаг упал —
+// audio.failed с кодом шага, временные каталоги в любом случае удаляются.
+// Возвращает true, если обработка прервана остановкой пула (тогда audio.failed
+// не шлём).
+func (p *Pool) process(n int, job audio.TranscodeJob) (interrupted bool) {
 	// src — локальная копия исходника; пустая, пока не скачана.
 	var src string
 
@@ -405,9 +441,9 @@ func (p *Pool) process(n int, j audio.Job) (interrupted bool) {
 	// любой работы, чтобы поймать падение в любом месте функции.
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("worker-%d: recovered panic in audio %s: %v", n, meta.AudioID, r)
+			log.Printf("worker-%d: recovered panic in audio %s: %v", n, job.AudioID, r)
 			if p.baseCtx.Err() == nil {
-				p.fail(meta, audio.CodeInternalPanic, "unexpected panic during processing")
+				p.fail(job, audio.CodeInternalPanic, "unexpected panic during processing")
 			}
 		}
 		// CleanupDir выполняется последним (LIFO): сначала чистит cutter
@@ -422,73 +458,85 @@ func (p *Pool) process(n int, j audio.Job) (interrupted bool) {
 	ctx, cancel := context.WithTimeout(p.baseCtx, jobTimeout)
 	defer cancel()
 
-	log.Printf("worker-%d: audio %s processing (room %s)", n, meta.AudioID, meta.RoomID)
-	audio.Processing(p.pub, meta.RoomID, meta.AudioID, meta.UserID)
+	log.Printf("worker-%d: audio %s processing (room %s)", n, job.AudioID, job.RoomID)
+	audio.Processing(p.pub, job.RoomID, job.AudioID, job.UserID)
 
-	// Исходник берём из S3, а не из /tmp контейнера, принявшего запрос:
-	// задачу выполнит любой воркер и после любого рестарта.
+	// Исходник берём из S3: туда его положил клиент, поэтому задачу выполнит
+	// любой воркер и после любого рестарта.
 	var err error
 	if src, err = audio_security.TempFile(); err != nil {
-		return p.failStep(n, meta, "source download", audio.CodeSourceDownloadFailed, fmt.Errorf("create temp file: %w", err))
+		return p.failStep(n, job, "source download", audio.CodeSourceDownloadFailed, fmt.Errorf("create temp file: %w", err))
 	}
-	if err = storage.DownloadRaw(ctx, p.store, meta.AudioID, src); err != nil {
+	if err = storage.DownloadOriginal(ctx, p.store, job.S3OriginalKey, src); err != nil {
 		code := audio.CodeSourceDownloadFailed
 		if errors.Is(err, storage.ErrNotFound) {
 			code = audio.CodeSourceNotFound
 		}
-		return p.failStep(n, meta, "source download", code, err)
+		return p.failStep(n, job, "source download", code, err)
+	}
+
+	// Файл в хранилище положил клиент по presigned URL — верим только проверке.
+	meta, vErr := p.validator.Inspect(ctx, src, job.MaxUploadBytes, job.MaxDurationSec)
+	if vErr != nil {
+		// Прервано остановкой сервиса — задачу вернём в очередь, файл оставляем
+		// для повтора. Иначе отказ окончательный (формат, размер, длительность):
+		// повторять бессмысленно, исходник убираем.
+		if p.baseCtx.Err() == nil {
+			storage.RemoveOriginal(ctx, p.store, job.S3OriginalKey)
+		}
+		return p.failStep(n, job, "source inspect", audio.CodeInvalidSource, vErr)
 	}
 
 	lufs, err := p.lufs.Check(ctx, src)
 	if err != nil {
-		return p.failStep(n, meta, "lufs check", audio.CodeLufsCheckFailed, err)
+		return p.failStep(n, job, "lufs check", audio.CodeLufsCheckFailed, err)
 	}
 
 	// Пики считаем по исходному файлу до нарезки: длительность уже известна
 	// из ffprobe, а нарезка меняет только расположение сегментов.
 	peaks, err := peak_generator.GeneratePeaks(ctx, src, meta.DurationSec, peak_generator.Buckets)
 	if err != nil {
-		return p.failStep(n, meta, "peaks generation", audio.CodePeaksFailed, err)
+		return p.failStep(n, job, "peaks generation", audio.CodePeaksFailed, err)
 	}
 
 	cut, err := p.cutter.Cut(ctx, src)
 	if err != nil {
-		return p.failStep(n, meta, "cut", audio.CodeCutFailed, err)
+		return p.failStep(n, job, "cut", audio.CodeCutFailed, err)
 	}
 	defer cut.Cleanup()
 
-	res, err := storage.UploadHLS(ctx, p.store, "audios/"+meta.AudioID, cut)
+	res, err := storage.UploadHLS(ctx, p.store, job.S3StreamPrefix, cut)
 	if err != nil {
-		return p.failStep(n, meta, "s3 upload", audio.CodeS3UploadFailed, err)
+		return p.failStep(n, job, "s3 upload", audio.CodeS3UploadFailed, err)
 	}
 
 	audio.Ready(
-		p.pub, meta.RoomID, meta.AudioID, meta.UserID,
+		p.pub, job.RoomID, job.AudioID, job.UserID,
 		res.ManifestKey, meta.DurationSec, lufs, peaks,
 	)
 	log.Printf("worker-%d: audio %s audio.ready published prefix=%s files=%d segments=%d bytes=%d lufs=%.1f",
-		n, meta.AudioID, res.Prefix, res.UploadedFiles, cut.SegmentCount, res.TotalBytes, lufs)
+		n, job.AudioID, res.Prefix, res.UploadedFiles, cut.SegmentCount, res.TotalBytes, lufs)
 	return false
 }
 
 // failStep обрабатывает ошибку шага конвейера. Во время остановки сервиса
 // задача прерывается (вернётся в очередь через Nak, без audio.failed) —
 // возвращает true; иначе публикует audio.failed с кодом шага.
-func (p *Pool) failStep(n int, meta *audio.AudioMeta, step string, code audio.ErrorCode, err error) bool {
+func (p *Pool) failStep(n int, job audio.TranscodeJob, step string, code audio.ErrorCode, err error) bool {
 	if p.baseCtx.Err() != nil {
-		log.Printf("worker-%d: audio %s interrupted by shutdown at %s", n, meta.AudioID, step)
+		log.Printf("worker-%d: audio %s interrupted by shutdown at %s", n, job.AudioID, step)
 		return true
 	}
-	log.Printf("worker-%d: audio %s %s failed: %v", n, meta.AudioID, step, err)
-	p.fail(meta, code, err.Error())
+	log.Printf("worker-%d: audio %s %s failed: %v", n, job.AudioID, step, err)
+	p.fail(job, code, err.Error())
 	return false
 }
 
 // fail публикует audio.failed с кодом этапа и текстом ошибки.
-func (p *Pool) fail(meta *audio.AudioMeta, code audio.ErrorCode, message string) {
-	audio.Failed(p.pub, meta.RoomID, meta.AudioID, meta.UserID, code, message)
+func (p *Pool) fail(job audio.TranscodeJob, code audio.ErrorCode, message string) {
+	audio.Failed(p.pub, job.RoomID, job.AudioID, job.UserID, code, message)
 }
 
-func (p *Pool) failMaxDeliveries(meta *audio.AudioMeta) {
-	p.fail(meta, audio.CodeMaxDeliveries, "job delivery attempts exhausted (worker crashed repeatedly)")
+func (p *Pool) failMaxDeliveries(job audio.TranscodeJob) {
+	p.fail(job, audio.CodeMaxDeliveries, "job delivery attempts exhausted (worker crashed repeatedly)")
 }

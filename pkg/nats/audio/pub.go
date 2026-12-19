@@ -1,6 +1,6 @@
-// Публикация событий аудио: функции-обёртки над общим nats.Publisher.
-// Здесь же подключение со стримом событий audio — чтобы вызывающий код
-// не знал про subjects и стримы.
+// Публикация событий и задач аудио: функции-обёртки над общим nats.Publisher.
+// Здесь же стримы домена — события (AUDIO_EVENTS) и очередь задач (AUDIO_JOBS), —
+// чтобы вызывающий код не знал про subjects и конфигурацию стримов.
 
 package audio
 
@@ -13,8 +13,18 @@ import (
 	"github.com/mxbillx/audio-approve/pkg/nats"
 )
 
-// ensureTimeout — потолок на создание стрима событий при подключении.
+// ensureTimeout — потолок на создание стрима при подключении.
 const ensureTimeout = 5 * time.Second
+
+// JobsMaxAge — сколько невзятая задача живёт в стриме (MaxAge). Используется
+// и воркерами для очистки временных каталогов: задача старше этого срока
+// мертва, её временные файлы — тоже.
+const JobsMaxAge = time.Hour
+
+// jobsMaxMsgs — жёсткий потолок размера очереди: защита диска от
+// переполнения при недоступных воркерах. Излишек отбрасывается
+// с наиболее старых сообщений.
+const jobsMaxMsgs = 1000
 
 // Connect подключается к NATS (subject — EventsSubject) и гарантирует,
 // что стрим событий audio (EventsStream) существует.
@@ -25,18 +35,61 @@ func Connect(url, token string) (*nats.Publisher, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ensureTimeout)
 	defer cancel()
-	cfg := jetstream.StreamConfig{
+	if err := pub.EnsureStream(ctx, EventsStreamConfig()); err != nil {
+		pub.Close()
+		return nil, err
+	}
+	return pub, nil
+}
+
+// EventsStreamConfig — конфигурация стрима событий аудио.
+func EventsStreamConfig() jetstream.StreamConfig {
+	return jetstream.StreamConfig{
 		Name:     EventsStream,
 		Subjects: []string{EventsSubject},
 		Storage:  jetstream.FileStorage,
 		// Событие, которое никто не прочёл за сутки, читать уже бессмысленно.
 		MaxAge: 24 * time.Hour,
 	}
-	if err := pub.EnsureStream(ctx, cfg); err != nil {
-		pub.Close()
-		return nil, err
+}
+
+// EnsureEventsStream создаёт стрим событий или приводит существующий
+// к текущей конфигурации. Нужен читателям событий до первой публикации:
+// консьюмер нельзя создать на отсутствующем стриме.
+func EnsureEventsStream(ctx context.Context, pub *nats.Publisher) error {
+	return pub.EnsureStream(ctx, EventsStreamConfig())
+}
+
+// JobsStreamConfig — конфигурация стрима очереди задач: единое описание
+// и для rooms (создаёт стрим, чтобы ставить задачи), и для transcoder
+// (создаёт его же, чтобы разбирать) — конфигурация не расходится.
+func JobsStreamConfig() jetstream.StreamConfig {
+	return jetstream.StreamConfig{
+		Name:      JobsStream,
+		Subjects:  []string{JobsSubject},
+		Storage:   jetstream.FileStorage,
+		Retention: jetstream.WorkQueuePolicy,
+		// Невзятая задача старше часа мертва: результат уже никто не ждёт.
+		// Исходник при этом остаётся в S3 (audio-original/).
+		MaxAge:  JobsMaxAge,
+		MaxMsgs: jobsMaxMsgs,
 	}
-	return pub, nil
+}
+
+// EnsureJobsStream создаёт стрим очереди или приводит существующий
+// к текущей конфигурации: изменения применяются при каждом старте.
+func EnsureJobsStream(ctx context.Context, pub *nats.Publisher) error {
+	return pub.EnsureStream(ctx, JobsStreamConfig())
+}
+
+// PublishTranscode ставит задачу на нарезку и ждёт ack сервера.
+func PublishTranscode(ctx context.Context, pub *nats.Publisher, job TranscodeJob) error {
+	return pub.PublishTo(ctx, TranscodeJobsSubject, job)
+}
+
+// PublishFileDelete ставит задачу на удаление файлов и ждёт ack сервера.
+func PublishFileDelete(ctx context.Context, pub *nats.Publisher, job FileDeleteJob) error {
+	return pub.PublishTo(ctx, FileDeleteJobsSubject, job)
 }
 
 // Processing — обработка аудио началась.

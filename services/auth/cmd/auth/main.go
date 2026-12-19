@@ -15,7 +15,9 @@ import (
 	"github.com/mxbillx/audio-approve/pkg/mail"
 	"github.com/mxbillx/audio-approve/pkg/middleware"
 	pkgpostgres "github.com/mxbillx/audio-approve/pkg/postgres"
+	"github.com/mxbillx/audio-approve/pkg/ratelimit"
 	pkgredis "github.com/mxbillx/audio-approve/pkg/redis"
+	"github.com/mxbillx/audio-approve/pkg/router"
 	"github.com/mxbillx/audio-approve/services/auth/internal/admin"
 	authconfig "github.com/mxbillx/audio-approve/services/auth/internal/core/config"
 	"github.com/mxbillx/audio-approve/services/auth/internal/login"
@@ -88,8 +90,8 @@ func run() error {
 	return srv.Shutdown(shutdownCtx)
 }
 
-// newHandler собирает роутер сервиса: фичи регистрируют свои маршруты,
-// мидлварь закрывает всё, кроме публичного.
+// newHandler собирает роутер сервиса: /healthz и группа API /api/v1, в которой
+// фичи регистрируют свои маршруты.
 func newHandler(cfg authconfig.Config, pool *pgxpool.Pool, rdb *redis.Client, mailer mail.Sender) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -101,18 +103,17 @@ func newHandler(cfg authconfig.Config, pool *pgxpool.Pool, rdb *redis.Client, ma
 	users := user.NewRepository(pool)
 	sessions := session.NewService(session.NewRepository(rdb), cfg.JWTToken)
 
-	user.NewHandler(users).Register(mux)
+	// Все маршруты сервиса, кроме /healthz, лежат в группе /api/v1. Право
+	// доступа фича задаёт сама при регистрации: HandleFunc требует валидный
+	// access-токен (по умолчанию), Public и Optional — нет. Проверка подписи
+	// локальная, общим ключом JWT_TOKEN, без обращения к БД.
+	api := router.New(mux, "/api/v1", middleware.NewAuth(cfg.JWTToken))
+
+	user.NewHandler(users).Register(api)
 	// Хеш одноразовых кодов — HMAC тем же общим ключом JWT_TOKEN: по дампу
 	// Redis действующий код не узнать.
-	login.NewHandler(login.NewRepository(rdb, cfg.JWTToken), users, sessions, mailer).Register(mux)
-	session.NewHandler(sessions, users).Register(mux)
-	admin.NewHandler(admin.NewRepository(pool)).Register(mux)
-
-	// Всё, что не перечислено в Public, требует валидный access-токен;
-	// админские маршруты — ещё и роль admin. Проверка подписи локальная,
-	// общим ключом JWT_TOKEN, без обращения к БД.
-	return middleware.NewAuth(cfg.JWTToken,
-		middleware.Public("GET /healthz", "POST /auth/send-code", "POST /auth/verify-code", "POST /auth/refresh"),
-		middleware.AdminOnly("POST /admin/block-user"),
-	).Wrap(mux)
+	login.NewHandler(login.NewRepository(rdb, cfg.JWTToken), users, sessions, mailer, ratelimit.New(rdb, cfg.TrustProxy)).Register(api)
+	session.NewHandler(sessions, users).Register(api)
+	admin.NewHandler(admin.NewRepository(pool)).Register(api)
+	return mux
 }

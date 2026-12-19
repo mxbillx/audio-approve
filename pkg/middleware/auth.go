@@ -15,109 +15,102 @@ import (
 	accesstoken "github.com/mxbillx/audio-approve/pkg/token/access_token"
 )
 
-// Auth пропускает запрос дальше только с валидным access-токеном.
-// Маршруты собираются при создании, поэтому Wrap безопасно переиспользовать.
+// Auth — правила доступа к маршрутам. Это обёртки: pkg/router применяет
+// нужную к хендлеру при регистрации маршрута в группе.
 type Auth struct {
 	secret string
-	// public, admin — маршруты по паттернам http.ServeMux — тем же, которыми
-	// сервис регистрирует хендлеры ("POST /auth/refresh", "GET /healthz").
-	public *http.ServeMux
-	admin  *http.ServeMux
 }
 
-// Option настраивает Auth в NewAuth.
-type Option func(*Auth)
-
-// Public перечисляет маршруты, которым access-токен не нужен: healthz,
-// вход, refresh. Всё, что не попало сюда, защищено — новый эндпоинт
-// по умолчанию требует токен.
-func Public(patterns ...string) Option {
-	return func(a *Auth) { register(a.public, patterns...) }
+// NewAuth создаёт проверки поверх общего HMAC-ключа (JWT_TOKEN).
+func NewAuth(secret string) *Auth {
+	return &Auth{secret: secret}
 }
 
-// AdminOnly перечисляет маршруты, на которые пускает только роль admin;
-// остальным — 403. Маршрут при этом всё равно требует access-токен.
-func AdminOnly(patterns ...string) Option {
-	return func(a *Auth) { register(a.admin, patterns...) }
-}
-
-// NewAuth создаёт мидлварь поверх общего HMAC-ключа (JWT_TOKEN).
-func NewAuth(secret string, opts ...Option) *Auth {
-	a := &Auth{secret: secret, public: http.NewServeMux(), admin: http.NewServeMux()}
-	for _, opt := range opts {
-		opt(a)
-	}
-	return a
-}
-
-// Wrap оборачивает роутер сервиса: непубличные маршруты требуют
-// Authorization: Bearer <access-токен>, claims попадают в контекст запроса
-// (см. UserFrom).
-func (a *Auth) Wrap(next http.Handler) http.Handler {
+// Required пускает дальше только с валидным access-токеном; его claims
+// попадают в контекст запроса (см. UserFrom). Без токена — 401.
+func (a *Auth) Required(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if matches(a.public, r) {
-			next.ServeHTTP(w, r)
+		claims := a.Parse(r)
+		if claims == nil {
+			Unauthorized(w)
 			return
 		}
-		raw, ok := bearerToken(r)
-		if !ok {
-			unauthorized(w)
+		next.ServeHTTP(w, withClaims(r, claims))
+	})
+}
+
+// AdminOnly как Required, но пускает только роль admin; остальным — 403.
+func (a *Auth) AdminOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims := a.Parse(r)
+		if claims == nil {
+			Unauthorized(w)
 			return
 		}
-		claims, err := accesstoken.Parse(raw, a.secret)
-		if err != nil {
-			unauthorized(w)
-			return
-		}
-		if matches(a.admin, r) && claims.Role != accesstoken.RoleAdmin {
+		if claims.Role != accesstoken.RoleAdmin {
 			respondError(w, http.StatusForbidden, "forbidden")
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), claimsKey{}, claims)))
+		next.ServeHTTP(w, withClaims(r, claims))
 	})
+}
+
+// Optional — маршрут «Public / Auth»: валидный токен не обязателен. С ним
+// claims попадают в контекст как обычно, без него (или с невалидным) запрос
+// проходит анонимно — маршрут сам решает, что делать с гостем.
+func (a *Auth) Optional(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if claims := a.Parse(r); claims != nil {
+			r = withClaims(r, claims)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Parse возвращает claims валидного access-токена из Authorization: Bearer
+// или nil — если заголовка нет или токен не прошёл проверку.
+func (a *Auth) Parse(r *http.Request) *accesstoken.Claims {
+	raw, ok := BearerToken(r)
+	if !ok {
+		return nil
+	}
+	claims, err := accesstoken.Parse(raw, a.secret)
+	if err != nil {
+		return nil
+	}
+	return claims
+}
+
+// Unauthorized отвечает 401 — так отвечает любой запрос без валидного
+// access-токена на маршрут, который его требует.
+func Unauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	respondError(w, http.StatusUnauthorized, "unauthorized")
 }
 
 // claimsKey — ключ claims в контексте; свой тип, чтобы не пересечься
 // с другими значениями.
 type claimsKey struct{}
 
+func withClaims(r *http.Request, claims *accesstoken.Claims) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), claimsKey{}, claims))
+}
+
 // UserFrom возвращает claims access-токена из контекста. ok == false
-// возможно только на маршрутах из Public — там токен не проверяется.
+// возможно только на маршрутах Public и Optional — там токен не обязателен.
 func UserFrom(ctx context.Context) (*accesstoken.Claims, bool) {
 	claims, ok := ctx.Value(claimsKey{}).(*accesstoken.Claims)
 	return claims, ok && claims != nil
 }
 
-// register вешает на mux заглушку по каждому паттерну: сам обработчик
-// не важен, mux нужен только для матчинга маршрутов.
-func register(mux *http.ServeMux, patterns ...string) {
-	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	for _, p := range patterns {
-		mux.Handle(p, noop)
-	}
-}
-
-// matches сообщает, подпадает ли запрос под один из паттернов mux.
-// Тот же матчинг, каким роутер сервиса выбирает хендлер, — в том числе
-// по методу и с нормализацией пути.
-func matches(mux *http.ServeMux, r *http.Request) bool {
-	_, pattern := mux.Handler(r)
-	return pattern != ""
-}
-
-// bearerToken достаёт токен из заголовка Authorization: Bearer <токен>.
-func bearerToken(r *http.Request) (string, bool) {
+// BearerToken достаёт токен из заголовка Authorization: Bearer <токен>.
+func BearerToken(r *http.Request) (string, bool) {
 	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !found || !strings.EqualFold(scheme, "Bearer") {
 		return "", false
 	}
 	token = strings.TrimSpace(token)
 	return token, token != ""
-}
-
-func unauthorized(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", "Bearer")
-	respondError(w, http.StatusUnauthorized, "unauthorized")
 }
 
 // respondError отдаёт машинный код ошибки — тот же формат {"error":"..."},

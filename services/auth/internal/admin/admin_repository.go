@@ -1,4 +1,4 @@
-// Package admin — фича админских операций: POST /admin/block-user.
+// Package admin — фича админских операций: POST /api/v1/admin/block-user.
 // Доступ только роли admin — проверяет pkg/middleware, здесь бизнес-логика.
 package admin
 

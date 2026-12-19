@@ -7,11 +7,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mxbillx/audio-approve/pkg/router"
 	"github.com/mxbillx/audio-approve/services/auth/internal/core/httputil"
 	"github.com/mxbillx/audio-approve/services/auth/internal/user"
 )
 
-// Handler — эндпоинты фичи: POST /admin/block-user (только роль admin).
+// Handler — эндпоинты фичи: POST /api/v1/admin/block-user (только роль admin).
 type Handler struct {
 	users *Repository
 }
@@ -20,9 +21,9 @@ func NewHandler(users *Repository) *Handler {
 	return &Handler{users: users}
 }
 
-// Register добавляет маршруты фичи в mux.
-func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /admin/block-user", h.blockUser)
+// Register добавляет маршруты фичи в группу API.
+func (h *Handler) Register(api *router.Group) {
+	api.AdminOnly("POST", "/admin/block-user", h.blockUser)
 }
 
 // blockRequest — кого блокировать: ровно одно из полей.

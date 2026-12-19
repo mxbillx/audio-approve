@@ -5,6 +5,8 @@ package httputil
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"time"
 )
 
 // maxBodySize — предел тела запроса: auth принимает только email, код и id.
@@ -39,4 +41,12 @@ func JSON(w http.ResponseWriter, status int, v any) {
 // Error отвечает ошибкой с машинным кодом.
 func Error(w http.ResponseWriter, status int, code string) {
 	JSON(w, status, errorBody{Error: code})
+}
+
+// TooManyRequests отвечает 429 и говорит в Retry-After, сколько секунд
+// подождать до конца окна лимита.
+func TooManyRequests(w http.ResponseWriter, retryAfter time.Duration) {
+	seconds := int64((retryAfter + time.Second - 1) / time.Second) // округление вверх
+	w.Header().Set("Retry-After", strconv.FormatInt(max(seconds, 1), 10))
+	Error(w, http.StatusTooManyRequests, "too_many_requests")
 }

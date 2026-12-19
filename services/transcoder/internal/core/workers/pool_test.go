@@ -17,11 +17,11 @@ import (
 // reconcileMaxDeliveries и handleMaxDeliveriesPayload без живого NATS.
 type fakeStream struct {
 	jetstream.Stream
-	mu       sync.Mutex
-	msgs     map[uint64]*jetstream.RawStreamMsg
-	state    jetstream.StreamState
-	getErr   map[uint64]error
-	deleted  []uint64
+	mu      sync.Mutex
+	msgs    map[uint64]*jetstream.RawStreamMsg
+	state   jetstream.StreamState
+	getErr  map[uint64]error
+	deleted []uint64
 }
 
 func (f *fakeStream) Info(_ context.Context, _ ...jetstream.StreamInfoOpt) (*jetstream.StreamInfo, error) {
@@ -57,13 +57,30 @@ func (f *fakeStream) DeleteMsg(_ context.Context, seq uint64) error {
 
 func mustJobPayload(t *testing.T, audioID string) []byte {
 	t.Helper()
-	data, err := json.Marshal(audio.Job{Meta: &audio.AudioMeta{
-		AudioID: audioID,
-		RoomID:  "room-1",
-		UserID:  "user-1",
-	}})
+	data, err := json.Marshal(audio.TranscodeJob{
+		JobID:          "job-" + audioID,
+		UserID:         "user-1",
+		RoomID:         "room-1",
+		AudioID:        audioID,
+		S3OriginalKey:  "audio-original/" + audioID + ".wav",
+		S3StreamPrefix: "audio-stream/" + audioID,
+		MaxUploadBytes: 50 << 20,
+		MaxDurationSec: 300,
+	})
 	if err != nil {
 		t.Fatalf("marshal job: %v", err)
+	}
+	return data
+}
+
+func mustDeleteJobPayload(t *testing.T) []byte {
+	t.Helper()
+	data, err := json.Marshal(audio.FileDeleteJob{
+		JobID: "delete-1",
+		Files: []audio.File{{S3OriginalKey: "audio-original/a-1.wav", S3StreamPrefix: "audio-stream/a-1"}},
+	})
+	if err != nil {
+		t.Fatalf("marshal delete job: %v", err)
 	}
 	return data
 }
@@ -85,7 +102,7 @@ func TestReconcileMaxDeliveries(t *testing.T) {
 	t.Run("дочитывает пропущенный advisory, шлёт fail и чистит оба стрима", func(t *testing.T) {
 		jobs := &fakeStream{
 			msgs: map[uint64]*jetstream.RawStreamMsg{
-				42: {Data: mustJobPayload(t, "audio-42")},
+				42: {Subject: audio.TranscodeJobsSubject, Data: mustJobPayload(t, "audio-42")},
 			},
 		}
 		advs := &fakeStream{
@@ -96,8 +113,8 @@ func TestReconcileMaxDeliveries(t *testing.T) {
 		}
 
 		var failed []string
-		err := reconcileMaxDeliveries(context.Background(), advs, jobs, func(meta *audio.AudioMeta) {
-			failed = append(failed, meta.AudioID)
+		err := reconcileMaxDeliveries(context.Background(), advs, jobs, func(job audio.TranscodeJob) {
+			failed = append(failed, job.AudioID)
 		})
 		if err != nil {
 			t.Fatalf("reconcileMaxDeliveries: %v", err)
@@ -123,7 +140,7 @@ func TestReconcileMaxDeliveries(t *testing.T) {
 		}
 
 		called := 0
-		err := reconcileMaxDeliveries(context.Background(), advs, jobs, func(*audio.AudioMeta) {
+		err := reconcileMaxDeliveries(context.Background(), advs, jobs, func(audio.TranscodeJob) {
 			called++
 		})
 		if err != nil {
@@ -149,7 +166,7 @@ func TestReconcileMaxDeliveries(t *testing.T) {
 			state: jetstream.StreamState{Msgs: 1, FirstSeq: 9, LastSeq: 9},
 		}
 
-		err := reconcileMaxDeliveries(context.Background(), advs, jobs, func(*audio.AudioMeta) {
+		err := reconcileMaxDeliveries(context.Background(), advs, jobs, func(audio.TranscodeJob) {
 			t.Error("onExhausted should not be called on transient error")
 		})
 		if err != nil {
@@ -159,16 +176,43 @@ func TestReconcileMaxDeliveries(t *testing.T) {
 			t.Errorf("advs.deleted = %v, want empty", advs.deleted)
 		}
 	})
+
+	t.Run("исчерпанная задача на удаление чистит оба стрима без audio.failed", func(t *testing.T) {
+		jobs := &fakeStream{
+			msgs: map[uint64]*jetstream.RawStreamMsg{
+				43: {Subject: audio.FileDeleteJobsSubject, Data: mustDeleteJobPayload(t)},
+			},
+		}
+		advs := &fakeStream{
+			msgs: map[uint64]*jetstream.RawStreamMsg{
+				10: {Data: mustAdvisoryPayload(t, 43)},
+			},
+			state: jetstream.StreamState{Msgs: 1, FirstSeq: 10, LastSeq: 10},
+		}
+
+		err := reconcileMaxDeliveries(context.Background(), advs, jobs, func(audio.TranscodeJob) {
+			t.Error("a file delete job must not publish audio.failed")
+		})
+		if err != nil {
+			t.Fatalf("reconcileMaxDeliveries: %v", err)
+		}
+		if len(jobs.deleted) != 1 || jobs.deleted[0] != 43 {
+			t.Errorf("jobs.deleted = %v, want [43]", jobs.deleted)
+		}
+		if len(advs.deleted) != 1 || advs.deleted[0] != 10 {
+			t.Errorf("advs.deleted = %v, want [10]", advs.deleted)
+		}
+	})
 }
 
 // fakeMsg — заглушка jetstream.Msg для проверки Nak/DoubleAck при Stop.
 type fakeMsg struct {
 	jetstream.Msg
-	mu       sync.Mutex
-	data     []byte
-	acked    bool
-	nakked   bool
-	termed   bool
+	mu     sync.Mutex
+	data   []byte
+	acked  bool
+	nakked bool
+	termed bool
 }
 
 func (m *fakeMsg) Data() []byte { return m.data }

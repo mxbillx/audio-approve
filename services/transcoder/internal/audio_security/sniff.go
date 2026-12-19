@@ -36,11 +36,11 @@ var (
 		"pcm_s24le": true,
 		"pcm_s32le": true,
 		"pcm_f32le": true,
-			"pcm_s16be": true,
-			"pcm_s24be": true,
-			"pcm_s32be": true, // AIFC 32-bit
-			"pcm_f32be": true, // AIFC float32
-		}
+		"pcm_s16be": true,
+		"pcm_s24be": true,
+		"pcm_s32be": true, // AIFC 32-bit
+		"pcm_f32be": true, // AIFC float32
+	}
 
 	// Под видом аудио иногда кладут плейлисты: ffmpeg по ним ходит по
 	// URL'ам (в т.ч. на localhost) — классический SSRF. Запрещаем до

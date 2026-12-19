@@ -1,5 +1,5 @@
 // Package session — фича сессий: пары access + refresh токенов и эндпоинты
-// POST /auth/refresh, POST /auth/logout. Сессия — это refresh-токен: сам
+// POST /api/v1/auth/refresh, POST /api/v1/auth/logout. Сессия — это refresh-токен: сам
 // токен у клиента в HttpOnly-cookie, его jti — в Redis (auth:refresh:<jti>).
 package session
 
