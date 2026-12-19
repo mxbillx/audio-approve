@@ -6,13 +6,13 @@ import (
 )
 
 // Common — инфраструктурная часть конфигурации, общая для всех сервисов
-// монорепо: хранилище, NATS, Redis, Postgres и общие токены. Сервис
+// монорепо: хранилище, NATS, Redis, Postgres, почта и общие токены. Сервис
 // встраивает её в свой Config и добавляет только своё (порт, воркеры и т.п.).
 type Common struct {
 	// UploadToken — HMAC-ключ upload JWT: подписывают сервисы, отдающие
 	// загрузку, проверяет transcoder.
 	UploadToken string `env:"UPLOAD_TOKEN,required"`
-	// JWTToken — HMAC-ключ access JWT (pkg/token): выдаёт auth-quota,
+	// JWTToken — HMAC-ключ access и refresh JWT (pkg/token): выдаёт auth,
 	// проверяют сервисы, принимающие пользовательские запросы.
 	JWTToken string `env:"JWT_TOKEN,required"`
 	// S3 — параметры S3-совместимого хранилища (SeaweedFS локально,
@@ -21,10 +21,13 @@ type Common struct {
 	// NATS — параметры подключения к NATS для публикации событий.
 	// Subjects событий и задач — не окружение, а константы в pkg/nats/audio.
 	NATS NATSConfig
-	// Redis — параметры подключения к Redis (например, бан использованных upload-токенов).
+	// Redis — параметры подключения к Redis (одноразовые коды и сессии входа,
+	// бан использованных upload-токенов).
 	Redis RedisConfig
 	// Postgres — параметры подключения к Postgres.
 	Postgres PostgresConfig
+	// Mail — параметры отправки почты (pkg/mail).
+	Mail MailConfig
 }
 
 // S3Config — параметры подключения к S3 отдельными значениями.
@@ -58,6 +61,23 @@ type PostgresConfig struct {
 	User     string `env:"POSTGRES_USER,required"`
 	Password string `env:"POSTGRES_PASSWORD,required"`
 	DB       string `env:"POSTGRES_DB,required"`
+}
+
+// MailConfig — параметры отправки почты, одинаковые для любого провайдера:
+// отличается только формат запросов — его знает драйвер в pkg/mail.
+// Обязательность полей тоже решает драйвер (проверяет при сборке в mail.New):
+// console не требует ничего, smtp — SMTP_HOST/USER/PASSWORD,
+// http — API_URL/API_KEY.
+type MailConfig struct {
+	Driver       string `env:"MAIL_DRIVER" envDefault:"console"` // console — письма в лог; smtp — любой SMTP-релей; http — API DashaMail
+	APIURL       string `env:"MAIL_API_URL"`                     // базовый адрес API, например https://api.dashamail.com/v2
+	APIKey       string `env:"MAIL_API_KEY"`
+	SMTPHost     string `env:"MAIL_SMTP_HOST"`
+	SMTPPort     int    `env:"MAIL_SMTP_PORT" envDefault:"465"` // 465 — TLS сразу, 587 — STARTTLS
+	SMTPUser     string `env:"MAIL_SMTP_USER"`
+	SMTPPassword string `env:"MAIL_SMTP_PASSWORD"`
+	FromEmail    string `env:"MAIL_FROM_EMAIL" envDefault:"noreply@audioapprove.ru"`
+	FromName     string `env:"MAIL_FROM_NAME" envDefault:"AudioApprove"`
 }
 
 // DSN собирает строку подключения postgres://... с sslmode=disable по умолчанию.

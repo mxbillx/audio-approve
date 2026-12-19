@@ -4,7 +4,7 @@ vars:
   # По умолчанию dev. Для прода запускаем: task up ENV=prod
   ENV: '{{.ENV | default "dev"}}'
   ENV_FILE: '{{.ENV}}.enc.env'
-  MAIL_DRIVER: '{{.MAIL_DRIVER | default "email"}}'
+  MAIL_DRIVER: '{{.MAIL_DRIVER | default "http"}}'
 
 tasks:
   up:
@@ -22,6 +22,13 @@ tasks:
     cmds:
       - 'sops exec-env {{.ENV_FILE}} "docker compose logs -f"'
 
+  tail:
+    desc: Просмотр хвоста логов сервиса
+    requires:
+      vars: [SERVICE]
+    cmds:
+      - 'sops exec-env {{.ENV_FILE}} "docker logs audio-approve-{{.ENV}}-{{.SERVICE}}-1 --tail 20"'
+
   restart:
     desc: 'Перезапуск сервиса (пример: task restart SERVICE=auth MAIL_DRIVER=console)'
     requires:
@@ -33,6 +40,28 @@ tasks:
     desc: Статус контейнеров
     cmds:
       - 'sops exec-env {{.ENV_FILE}} "docker compose ps"'
+
+  db:reset:
+    desc: Пересоздать Postgres с нуля и прогнать миграции
+    cmds:
+      # 1. Останавливаем и удаляем контейнер базы
+      - 'sops exec-env {{.ENV_FILE}} "docker compose rm -sf postgres"'
+      # 2. Удаляем только волюм постгреса (имя берётся автоматически через docker volume ls)
+      - |
+        sops exec-env {{.ENV_FILE}} 'sh -c "
+          VOL=$(docker volume ls -q -f label=com.docker.compose.project=$(docker compose config --format json | jq -r .name) -f label=com.docker.compose.volume=pgdata)
+          if [ -n \"$VOL\" ]; then
+            docker ps -aq --filter volume=\"$VOL\" | xargs -r docker rm -f
+            docker volume rm -f \"$VOL\"
+          fi
+        "'
+      # 3. Поднимаем чистый Postgres в фоне
+      - 'sops exec-env {{.ENV_FILE}} "docker compose up -d postgres"'
+      # 4. Запускаем одноразовый контейнер migrator (флаг --rm удалит его после отработки)
+      - 'sops exec-env {{.ENV_FILE}} "docker compose up migrator"'
+      # 5. Рестарт сервисов работающих с postgres(пока только auth)
+      - task: restart
+        vars: { SERVICE: 'auth' }
 
   upload_token:
     desc: Выпустить тестовый upload-токен и напечатать его (ENV=prod — для прода)

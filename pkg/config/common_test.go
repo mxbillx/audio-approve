@@ -2,6 +2,24 @@ package config
 
 import "testing"
 
+// baseEnv — обязательные переменные Common, без которых Parse падает.
+func baseEnv() map[string]string {
+	return map[string]string{
+		"UPLOAD_TOKEN":      "u",
+		"JWT_TOKEN":         "j",
+		"S3_ENDPOINT":       "seaweedfs:8333",
+		"S3_ACCESS_KEY":     "a",
+		"S3_SECRET_KEY":     "s",
+		"NATS_TOKEN":        "n",
+		"REDIS_PASSWORD":    "rpass",
+		"POSTGRES_USER":     "wavesync",
+		"POSTGRES_PASSWORD": "pgpass",
+		"POSTGRES_DB":       "wavesync",
+		"MAIL_API_URL":      "https://api.dashamail.com/v2",
+		"MAIL_API_KEY":      "key",
+	}
+}
+
 func TestPostgresConfigDSN(t *testing.T) {
 	tests := []struct {
 		name string
@@ -30,20 +48,13 @@ func TestPostgresConfigDSN(t *testing.T) {
 }
 
 func TestParseRedisAndPostgresDefaults(t *testing.T) {
-	t.Setenv("UPLOAD_TOKEN", "u")
-	t.Setenv("JWT_TOKEN", "j")
-	t.Setenv("S3_ENDPOINT", "seaweedfs:8333")
-	t.Setenv("S3_ACCESS_KEY", "a")
-	t.Setenv("S3_SECRET_KEY", "s")
-	t.Setenv("NATS_TOKEN", "n")
+	for k, v := range baseEnv() {
+		t.Setenv(k, v)
+	}
 	t.Setenv("REDIS_ADDR", "")
 	t.Setenv("REDIS_DB", "")
-	t.Setenv("REDIS_PASSWORD", "rpass")
 	t.Setenv("POSTGRES_HOST", "")
 	t.Setenv("POSTGRES_PORT", "")
-	t.Setenv("POSTGRES_USER", "wavesync")
-	t.Setenv("POSTGRES_PASSWORD", "pgpass")
-	t.Setenv("POSTGRES_DB", "wavesync")
 
 	var cfg Common
 	if err := Parse(&cfg); err != nil {
@@ -59,24 +70,59 @@ func TestParseRedisAndPostgresDefaults(t *testing.T) {
 	}
 }
 
-func TestParseRequiresRedisAndPostgresCredentials(t *testing.T) {
-	base := map[string]string{
-		"UPLOAD_TOKEN":      "u",
-		"JWT_TOKEN":         "j",
-		"S3_ENDPOINT":       "seaweedfs:8333",
-		"S3_ACCESS_KEY":     "a",
-		"S3_SECRET_KEY":     "s",
-		"NATS_TOKEN":        "n",
-		"REDIS_PASSWORD":    "rpass",
-		"POSTGRES_USER":     "wavesync",
-		"POSTGRES_PASSWORD": "pgpass",
-		"POSTGRES_DB":       "wavesync",
+func TestParseMailDefaults(t *testing.T) {
+	for k, v := range baseEnv() {
+		t.Setenv(k, v)
+	}
+	t.Setenv("MAIL_DRIVER", "")
+	t.Setenv("MAIL_SMTP_PORT", "")
+	t.Setenv("MAIL_FROM_EMAIL", "")
+	t.Setenv("MAIL_FROM_NAME", "")
+
+	var cfg Common
+	if err := Parse(&cfg); err != nil {
+		t.Fatalf("Parse() unexpected error: %v", err)
+	}
+	want := MailConfig{
+		Driver:    "console",
+		APIURL:    "https://api.dashamail.com/v2",
+		APIKey:    "key",
+		SMTPPort:  465,
+		FromEmail: "noreply@audioapprove.ru",
+		FromName:  "AudioApprove",
+	}
+	if cfg.Mail != want {
+		t.Errorf("Mail = %+v, want %+v", cfg.Mail, want)
+	}
+}
+
+// Mail-переменные необязательны глобально: их обязательность решает драйвер
+// в pkg/mail.New. Здесь — без API_URL/KEY и SMTP-кредов парсинг проходит.
+func TestParseMailVarsOptional(t *testing.T) {
+	for k, v := range baseEnv() {
+		t.Setenv(k, v)
+	}
+	for _, k := range []string{"MAIL_API_URL", "MAIL_API_KEY", "MAIL_SMTP_HOST", "MAIL_SMTP_USER", "MAIL_SMTP_PASSWORD"} {
+		t.Setenv(k, "")
 	}
 
-	requiredKeys := []string{"REDIS_PASSWORD", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"}
+	var cfg Common
+	if err := Parse(&cfg); err != nil {
+		t.Fatalf("Parse() unexpected error: %v", err)
+	}
+	m := cfg.Mail
+	if m.APIURL != "" || m.APIKey != "" || m.SMTPHost != "" || m.SMTPUser != "" || m.SMTPPassword != "" {
+		t.Errorf("Mail = %+v, want empty provider credentials", m)
+	}
+}
+
+func TestParseRequiresCredentials(t *testing.T) {
+	requiredKeys := []string{
+		"REDIS_PASSWORD", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB",
+	}
 	for _, missing := range requiredKeys {
 		t.Run("missing_"+missing, func(t *testing.T) {
-			for k, v := range base {
+			for k, v := range baseEnv() {
 				val := v
 				if k == missing {
 					val = ""

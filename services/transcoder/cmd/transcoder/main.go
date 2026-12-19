@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mxbillx/audio-approve/pkg/middleware"
 	"github.com/mxbillx/audio-approve/pkg/nats/audio"
 	pkgredis "github.com/mxbillx/audio-approve/pkg/redis"
 	"github.com/mxbillx/audio-approve/pkg/storage"
@@ -79,9 +80,14 @@ func run() error {
 
 	upload.NewHandler(cfg.UploadToken, tokenStore, validator, pool, s3Client).Register(mux)
 
+	// Загрузка — только с access-токеном пользователя (Authorization: Bearer)
+	// помимо одноразового X-Upload-Token. Проверка локальная, без обращения к
+	// auth; всё, что не перечислено в Public, защищено.
+	handler := middleware.NewAuth(cfg.JWTToken, middleware.Public("GET /healthz")).Wrap(mux)
+
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

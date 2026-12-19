@@ -7,7 +7,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/mxbillx/audio-approve/pkg/uuidv7"
+	"github.com/mxbillx/audio-approve/pkg/uuid"
 )
 
 // DefaultTTL — время жизни upload-токена по умолчанию.
@@ -35,14 +35,14 @@ func GenerateUploadToken(secret string, maxUploadBytes int64, maxDurationSec flo
 	}
 
 	claims := UploadClaims{
-		ID:             uuidv7.New(),
+		ID:             uuid.NewV4(), // jti — без привязки ко времени выпуска
 		ExpiresAt:      jwt.NewNumericDate(time.Now().Add(ttl)),
 		IssuedAt:       jwt.NewNumericDate(time.Now()),
 		MaxUploadBytes: maxUploadBytes,
 		MaxDurationSec: maxDurationSec,
-		UserID:         uuidv7.New(),
-		RoomID:         uuidv7.New(),
-		AudioID:        uuidv7.New(),
+		UserID:         uuid.NewV7(),
+		RoomID:         uuid.NewV7(),
+		AudioID:        uuid.NewV7(),
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
 }
