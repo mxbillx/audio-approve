@@ -30,6 +30,7 @@ import (
 	"github.com/mxbillx/audio-approve/services/rooms/internal/room"
 	"github.com/mxbillx/audio-approve/services/rooms/internal/share"
 	"github.com/mxbillx/audio-approve/services/rooms/internal/subscription"
+	"github.com/mxbillx/audio-approve/services/rooms/internal/tmp"
 )
 
 // shutdownTimeout — потолок на доработку входящих HTTP-запросов при SIGTERM
@@ -180,6 +181,8 @@ func (d *deps) handler() http.Handler {
 	comment.NewHandler(d.rooms, d.versions, d.access, d.comments, d.limiter).Register(api)
 	share.NewHandler(d.rooms, d.versions, d.comments, d.access, d.limiter).Register(api)
 	subscription.NewHandler(d.subs).Register(api)
+	// Временные ручки для проверок — до прода удалить вместе с папкой tmp.
+	tmp.NewHandler(d.pub).Register(api)
 	return mux
 }
 

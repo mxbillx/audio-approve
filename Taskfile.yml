@@ -15,7 +15,7 @@ tasks:
   down:
     desc: Остановка и удаление контейнеров
     cmds:
-      - 'sops exec-env {{.ENV_FILE}} "docker compose down"'
+      - 'sops exec-env {{.ENV_FILE}} "docker compose down {{.CLI_ARGS}}"'
 
   logs:
     desc: Просмотр логов в реальном времени
@@ -34,7 +34,7 @@ tasks:
     requires:
       vars: [SERVICE]
     cmds:
-      - 'sops exec-env {{.ENV_FILE}} "MAIL_DRIVER={{.MAIL_DRIVER}} docker compose up -d --no-deps --force-recreate {{.SERVICE}}"'
+      - 'sops exec-env {{.ENV_FILE}} "MAIL_DRIVER={{.MAIL_DRIVER}} docker compose up -d --build --no-deps --force-recreate {{.SERVICE}}"'
 
   ps:
     desc: Статус контейнеров
@@ -69,3 +69,8 @@ tasks:
     desc: Выпустить тестовый transcode-токен и напечатать его (ENV=prod — для прода)
     cmds:
       - 'sops exec-env {{.ENV_FILE}} "go run ./services/transcode_token/cmd"'
+
+  stress:
+    desc: 'Стресс-тест стека (пример: ENV=dev MAIL_DRIVER=console task up, затем ENV=dev task stress -- --users 2 --pro 1)'
+    cmds:
+      - 'sops exec-env {{.ENV_FILE}} "go run ./scripts/stress {{.CLI_ARGS}}"'

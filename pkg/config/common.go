@@ -48,7 +48,7 @@ type S3Config struct {
 	PublicEndpoint   string `env:"S3_PUBLIC_ENDPOINT"`
 	AccessKey        string `env:"S3_ACCESS_KEY,required"`
 	SecretKey        string `env:"S3_SECRET_KEY,required"`
-	Bucket           string `env:"S3_BUCKET" envDefault:"bucket-audioapprove"`
+	Bucket           string `env:"S3_BUCKET" envDefault:"bucket-wavesync"`
 	Region           string `env:"S3_REGION" envDefault:"ru-central-1"` // регион SigV4; Cloud.ru требует ru-central-1
 	UseSSL           bool   `env:"S3_USE_SSL" envDefault:"false"`
 	AutoCreateBucket bool   `env:"S3_AUTO_CREATE_BUCKET" envDefault:"false"` // локальная разработка (SeaweedFS пустой)

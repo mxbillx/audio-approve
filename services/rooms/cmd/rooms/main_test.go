@@ -370,6 +370,16 @@ func accessToken(t *testing.T, userID string) string {
 	return token
 }
 
+// adminToken выпускает access-токен роли admin — под ним ходят админские ручки.
+func adminToken(t *testing.T) string {
+	t.Helper()
+	token, err := accesstoken.Generate(testJWTSecret, uuid.NewString(), accesstoken.RoleAdmin)
+	if err != nil {
+		t.Fatalf("admin token: %v", err)
+	}
+	return token
+}
+
 // str печатает необязательную строку из ответа (nil — как <nil>).
 func str(s *string) string {
 	if s == nil {
@@ -1326,6 +1336,38 @@ func TestEndToEnd(t *testing.T) {
 				t.Errorf("room delete job lacks the files of version %s: %s", want, data)
 			}
 		}
+	})
+
+	t.Run("tmp: событие о смене тарифа через эндпоинт", func(t *testing.T) {
+		o, s, g := owner.as(t), stranger.as(t), guest.as(t)
+		admin := &client{t: t, base: srv.URL, token: adminToken(t)}
+		const p = "/api/v1/tmp/subscription-changed"
+		toPro := `{"user_id":"` + strangerID + `","plan_tier":"pro"}`
+		me := func() string { return getJSON[meJSON](t, s, "/api/v1/subscriptions/me").PlanTier }
+
+		// Только admin: пользователь получает 403, гость — 401; тариф не меняется.
+		o.want(http.MethodPost, p, toPro, http.StatusForbidden)
+		g.want(http.MethodPost, p, toPro, http.StatusUnauthorized)
+		// Битое тело не доходит до NATS.
+		raw, _ := admin.want(http.MethodPost, p, `{"user_id":"not-a-uuid","plan_tier":"pro"}`, http.StatusBadRequest)
+		if raw != `{"error":"invalid_user_id"}` {
+			t.Errorf("bad user: body = %s, want invalid_user_id", raw)
+		}
+		raw, _ = admin.want(http.MethodPost, p, `{"user_id":"`+strangerID+`","plan_tier":"enterprise"}`, http.StatusBadRequest)
+		if raw != `{"error":"invalid_plan_tier"}` {
+			t.Errorf("bad plan: body = %s, want invalid_plan_tier", raw)
+		}
+
+		// Ответ — само опубликованное событие.
+		raw, _ = admin.want(http.MethodPost, p, toPro, http.StatusAccepted)
+		var e natssub.Changed
+		if err := json.Unmarshal([]byte(raw), &e); err != nil || e.Event != natssub.EventChanged || e.UserID != strangerID ||
+			e.PlanTier != natssub.TierPro || e.UpdatedAt.IsZero() {
+			t.Fatalf("response = %s, want the published subscription.changed event", raw)
+		}
+		waitUntil(t, "Pro by endpoint", func() bool { return me() == "pro" })
+		admin.want(http.MethodPost, p, `{"user_id":"`+strangerID+`","plan_tier":"free"}`, http.StatusAccepted)
+		waitUntil(t, "Free by endpoint", func() bool { return me() == "free" })
 	})
 }
 
