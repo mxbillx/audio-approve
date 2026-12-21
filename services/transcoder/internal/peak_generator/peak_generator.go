@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// Buckets — фиксированное число бакетов, которое возвращает GeneratePeaks.
+	// Buckets — фиксированное число бакетов, которое возвращают пики.
 	Buckets = 2000
 	// sampleRate — частота декодирования (моно): 8 кГц достаточно для пиков.
 	sampleRate = 8000
@@ -26,10 +26,28 @@ const (
 	waitDelay = 5 * time.Second
 )
 
-// GeneratePeaks возвращает buckets пиков аудио: значения 0..1 относительно
-// 0 dBFS, без автонормализации. durationSec — уже готовая длительность
-// из ffprobe, ffprobe здесь повторно не вызывается.
-func GeneratePeaks(ctx context.Context, inputPath string, durationSec float64, buckets int) ([]float32, error) {
+// ErrPCM — поток PCM из ffmpeg оборвался или не читается: пики неполные.
+var ErrPCM = errors.New("read pcm from ffmpeg")
+
+// Generator считает пики через ffmpeg. Создаётся один раз на сервис.
+type Generator struct{}
+
+// NewGenerator возвращает Generator.
+func NewGenerator() *Generator { return &Generator{} }
+
+// Filter — ветка фильтр-графа, готовящая звук для пиков: моно 8 кГц s16.
+func (g *Generator) Filter() string {
+	return fmt.Sprintf("aformat=sample_fmts=s16:sample_rates=%d:channel_layouts=mono", sampleRate)
+}
+
+// OutputArgs — куда ветка отдаёт звук: сырой PCM в stdout.
+func (g *Generator) OutputArgs() []string { return []string{"-f", "s16le", "pipe:1"} }
+
+// GeneratePeaks возвращает Buckets пиков аудио отдельным прогоном ffmpeg —
+// когда нужны только пики. durationSec — уже готовая длительность из ffprobe,
+// ffprobe здесь повторно не вызывается. Вместе с громкостью и нарезкой пики
+// считает один общий прогон (см. ffmpeg_worker).
+func (g *Generator) GeneratePeaks(ctx context.Context, inputPath string, durationSec float64, buckets int) ([]float32, error) {
 	if inputPath == "" {
 		return nil, errors.New("input path is empty")
 	}
@@ -37,22 +55,14 @@ func GeneratePeaks(ctx context.Context, inputPath string, durationSec float64, b
 		return nil, fmt.Errorf("bad duration %v or buckets %d", durationSec, buckets)
 	}
 
-	peaks := make([]float32, buckets)
-
-	totalSamples := int64(durationSec * sampleRate)
-	if totalSamples < int64(buckets) {
-		// Аудио короче одного сэмпла на бакет: пики не считаем, нули и так на месте.
-		return peaks, nil
-	}
-	samplesPerBucket := totalSamples / int64(buckets)
-
-	cmd := exec.CommandContext(ctx, "ffmpeg",
+	args := append([]string{
 		"-v", "error",
+		// Один поток на воркер: два воркера не должны драться за CPU.
 		"-threads", "1",
 		"-i", inputPath,
-		"-vn", "-ac", "1", "-ar", "8000",
-		"-f", "s16le", "pipe:1",
-	)
+		"-af", g.Filter(),
+	}, g.OutputArgs()...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	// Не оставлять ffmpeg-а зависать вечно, если труба закрылась раньше времени.
 	cmd.WaitDelay = waitDelay
 
@@ -72,6 +82,43 @@ func GeneratePeaks(ctx context.Context, inputPath string, durationSec float64, b
 		data, _ := io.ReadAll(stderr)
 		stderrCh <- string(data)
 	}()
+
+	// PCM читаем сразу и без пауз: ffmpeg блокируется на записи в трубу,
+	// пока её не читают.
+	peaks, readErr := g.PeaksFromPCM(stdout, durationSec, buckets)
+
+	// Статус выхода — единственный источник истины об ошибке; stderr из
+	// горутины — только диагностика. Дождаться горутину нужно в любом
+	// случае: она дочитывает stderr, и без её результата Wait может
+	// завершиться раньше, чем труба опустеет.
+	waitErr := cmd.Wait()
+	stderrText := <-stderrCh
+	if waitErr == nil {
+		waitErr = readErr
+	}
+	if waitErr != nil {
+		return nil, fmt.Errorf("ffmpeg peaks failed: %w: %s", waitErr, tail(stderrText))
+	}
+	return peaks, nil
+}
+
+// PeaksFromPCM считает buckets пиков из сырого PCM — моно s16le на частоте
+// sampleRate, каким звук отдаёт ветка Filter. Значения 0..1 относительно
+// 0 dBFS, без автонормализации. Аудио короче одного сэмпла на бакет даёт
+// нули: рассчитывать пики не из чего.
+func (g *Generator) PeaksFromPCM(r io.Reader, durationSec float64, buckets int) ([]float32, error) {
+	if durationSec <= 0 || buckets <= 0 {
+		return nil, fmt.Errorf("bad duration %v or buckets %d", durationSec, buckets)
+	}
+	peaks := make([]float32, buckets)
+
+	totalSamples := int64(durationSec * sampleRate)
+	if totalSamples < int64(buckets) {
+		// Поток всё равно дочитываем: иначе ffmpeg заблокируется на записи.
+		_, err := io.Copy(io.Discard, r)
+		return peaks, err
+	}
+	samplesPerBucket := totalSamples / int64(buckets)
 
 	// Читаем сырой s16le PCM. Read может вернуть нечётное число байт —
 	// непарный байт переносим на следующий вызов.
@@ -107,7 +154,7 @@ func GeneratePeaks(ctx context.Context, inputPath string, durationSec float64, b
 
 loop:
 	for {
-		n, readErr := stdout.Read(buf)
+		n, readErr := r.Read(buf)
 		for i := range n {
 			if haveCarry {
 				// Старший байт int16 (Little Endian) пришёл.
@@ -138,29 +185,16 @@ loop:
 		}
 		if readErr != nil {
 			if readErr != io.EOF {
-				err = fmt.Errorf("read pcm: %w", readErr)
-				break loop
+				return nil, fmt.Errorf("%w: %w", ErrPCM, readErr)
 			}
 			break loop
 		}
 	}
 
-	// Хвост: последний неполный бакет сохраняем как есть, остальное — нули.
-	if !lastBucket && inBucket > 0 {
+	// Хвост: неполный бакет сохраняем как есть — в последнем он сливается
+	// максимумом с уже посчитанным, — остальные остаются нулями.
+	if inBucket > 0 {
 		flush()
-	}
-
-	// Статус выхода — единственный источник истины об ошибке; stderr из
-	// горутины — только диагностика. Дождаться горутину нужно в любом
-	// случае: она дочитывает stderr, и без её результата Wait может
-	// завершиться раньше, чем труба опустеет.
-	waitErr := cmd.Wait()
-	stderrText := <-stderrCh
-	if err == nil && waitErr != nil {
-		err = fmt.Errorf("ffmpeg failed: %w: %s", waitErr, tail(stderrText))
-	}
-	if err != nil {
-		return nil, err
 	}
 	return peaks, nil
 }

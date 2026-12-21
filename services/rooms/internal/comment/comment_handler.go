@@ -83,7 +83,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, responses)
 }
 
-// createRequest — тело POST /api/v1/s/{share_slug}/comments.
+// createRequest — тело POST /api/s/{share_slug}/comments.
 type createRequest struct {
 	VersionID   string `json:"version_id"`
 	TimestampMS int    `json:"timestamp_ms"`
@@ -169,7 +169,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusCreated, NewResponse(created))
 }
 
-// resolveRequest — тело PATCH /api/v1/rooms/{room_id}/comments/{comment_id}/resolve.
+// resolveRequest — тело PATCH /api/rooms/{room_id}/comments/{comment_id}/resolve.
 type resolveRequest struct {
 	IsResolved *bool `json:"is_resolved"`
 }

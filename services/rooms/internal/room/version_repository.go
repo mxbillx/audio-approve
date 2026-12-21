@@ -21,9 +21,9 @@ import (
 )
 
 // versionColumns — колонки rooms.audio_versions в порядке полей Version
-// (allow_download — перед CreatedAt).
+// (lufs — после duration_ms, allow_download — перед CreatedAt).
 const versionColumns = `id, room_id, slot_label, position, display_name, s3_original_key, s3_stream_key, waveform_peaks,
-	duration_ms, file_size_bytes, processing_status, access_status, allow_download, created_at`
+	duration_ms, lufs, file_size_bytes, processing_status, access_status, allow_download, created_at`
 
 // VersionRepository — таблица rooms.audio_versions в Postgres.
 type VersionRepository struct {
@@ -266,6 +266,7 @@ func (r *VersionRepository) OnAudioEvent(ctx context.Context, data []byte) (*aud
 		AudioID     string    `json:"audio_id"`
 		ManifestKey string    `json:"manifest_key"`
 		DurationSec float64   `json:"duration_sec"`
+		Lufs        float64   `json:"lufs"`
 		Peaks       []float64 `json:"peaks"`
 	}
 	if err := json.Unmarshal(data, &e); err != nil {
@@ -300,8 +301,8 @@ func (r *VersionRepository) OnAudioEvent(ctx context.Context, data []byte) (*aud
 			}
 		}
 		tag, err := r.pool.Exec(ctx, `UPDATE rooms.audio_versions
-			SET processing_status = 'ready', s3_stream_key = $2, waveform_peaks = $3, duration_ms = $4`+live+
-			` AND processing_status IN ('pending', 'processing')`, e.AudioID, e.ManifestKey, peaks, durationMS)
+			SET processing_status = 'ready', s3_stream_key = $2, waveform_peaks = $3, duration_ms = $4, lufs = $5`+live+
+			` AND processing_status IN ('pending', 'processing')`, e.AudioID, e.ManifestKey, peaks, durationMS, e.Lufs)
 		if err != nil {
 			return nil, fmt.Errorf("rooms.audio_versions: ready %s: %w", e.AudioID, err)
 		}
@@ -364,7 +365,7 @@ func scanVersion(row pgx.Row) (Version, error) {
 	)
 	err := row.Scan(
 		&v.ID, &v.RoomID, &v.SlotLabel, &v.Position, &v.DisplayName, &v.S3OriginalKey, &v.S3StreamKey, &peaks,
-		&v.DurationMS, &v.FileSizeBytes, &v.ProcessingStatus, &v.AccessStatus, &v.AllowDownload, &v.CreatedAt,
+		&v.DurationMS, &v.Lufs, &v.FileSizeBytes, &v.ProcessingStatus, &v.AccessStatus, &v.AllowDownload, &v.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNotFoundVersion

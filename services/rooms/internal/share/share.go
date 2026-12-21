@@ -1,5 +1,5 @@
 // Package share — фича публичной ссылки на комнату: карточка комнаты для
-// гостя (GET /api/v1/s/{share_slug}) и открытие пароля (unlock). Доступ гостя
+// гостя (GET /api/s/{share_slug}) и открытие пароля (unlock). Доступ гостя
 // к остальному — stream/download и комментариям — проверяет room.Access.
 package share
 
@@ -24,8 +24,8 @@ const (
 	unlockKeyPrefix = "rl:unlock:"
 )
 
-// Handler — публичные эндпоинты ссылки на комнату: GET /api/v1/s/{share_slug}
-// и POST /api/v1/s/{share_slug}/unlock.
+// Handler — публичные эндпоинты ссылки на комнату: GET /api/s/{share_slug}
+// и POST /api/s/{share_slug}/unlock.
 type Handler struct {
 	rooms    *room.Repository
 	versions *room.VersionRepository
@@ -89,7 +89,7 @@ func (h *Handler) view(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// unlockRequest — тело POST /api/v1/s/{share_slug}/unlock.
+// unlockRequest — тело POST /api/s/{share_slug}/unlock.
 type unlockRequest struct {
 	Password string `json:"password"`
 }

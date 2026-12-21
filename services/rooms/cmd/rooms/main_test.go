@@ -90,6 +90,7 @@ type (
 		DisplayName      string    `json:"display_name"`
 		WaveformPeaks    []float32 `json:"waveform_peaks"`
 		DurationMS       *int      `json:"duration_ms"`
+		Lufs             *float64  `json:"lufs"`
 		FileSizeBytes    int64     `json:"file_size_bytes"`
 		ProcessingStatus string    `json:"processing_status"`
 		AccessStatus     string    `json:"access_status"`
@@ -390,7 +391,7 @@ func str(s *string) string {
 
 // path собирает путь к ручке комнаты.
 func path(roomID, suffix string) string {
-	return "/api/v1/rooms/" + roomID + suffix
+	return "/api/rooms/" + roomID + suffix
 }
 
 // version достаёт версию из карточки комнаты владельца.
@@ -588,7 +589,7 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("новый пользователь — на Free", func(t *testing.T) {
 		o := owner.as(t)
-		raw, _ := o.want(http.MethodGet, "/api/v1/subscriptions/me", "", http.StatusOK)
+		raw, _ := o.want(http.MethodGet, "/api/subscriptions/me", "", http.StatusOK)
 		// Пока subscription service не прислал событие, действуют лимиты Free.
 		if raw != `{"plan_tier":"free","max_rooms":1,"rooms_used":0,"max_versions":2,"max_storage_bytes":104857600,`+
 			`"storage_used_bytes":0,"max_file_size_bytes":52428800,"max_audio_duration_ms":300000,"uploads_used":0,"max_uploads":6}` {
@@ -605,13 +606,13 @@ func TestEndToEnd(t *testing.T) {
 			{"password-комната без пароля", `{"title":"My mix","access_mode":"password"}`, "invalid_password"},
 			{"опечатка в поле", `{"titel":"My mix"}`, "invalid_json"},
 		} {
-			raw, _ := o.want(http.MethodPost, "/api/v1/rooms", tc.req, http.StatusBadRequest)
+			raw, _ := o.want(http.MethodPost, "/api/rooms", tc.req, http.StatusBadRequest)
 			if raw != `{"error":"`+tc.code+`"}` {
 				t.Errorf("%s: body = %s, want %s", tc.name, raw, tc.code)
 			}
 		}
 
-		raw, _ := o.want(http.MethodPost, "/api/v1/rooms", `{"title":"  My mix "}`, http.StatusCreated)
+		raw, _ := o.want(http.MethodPost, "/api/rooms", `{"title":"  My mix "}`, http.StatusCreated)
 		rm := decode[roomJSON](t, raw)
 		if rm.Title != "My mix" || rm.AccessMode != "public" || rm.AccessStatus != "active" || rm.PlanTier != "free" ||
 			rm.ID == "" || len(rm.ShareSlug) != 22 {
@@ -619,7 +620,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 		roomID, slug = rm.ID, rm.ShareSlug
 
-		raw, _ = o.want(http.MethodPost, "/api/v1/rooms", `{"title":"Second"}`, http.StatusForbidden)
+		raw, _ = o.want(http.MethodPost, "/api/rooms", `{"title":"Second"}`, http.StatusForbidden)
 		if raw != `{"error":"room_limit_reached"}` {
 			t.Errorf("second room: body = %s, want room_limit_reached", raw)
 		}
@@ -641,10 +642,10 @@ func TestEndToEnd(t *testing.T) {
 		}
 
 		for _, tc := range []struct{ method, p string }{
-			{http.MethodGet, "/api/v1/rooms"}, {http.MethodPost, "/api/v1/rooms"},
-			{http.MethodGet, "/api/v1/subscriptions/me"},
+			{http.MethodGet, "/api/rooms"}, {http.MethodPost, "/api/rooms"},
+			{http.MethodGet, "/api/subscriptions/me"},
 			{http.MethodGet, p + "/versions/upload-url"}, {http.MethodPost, p + "/versions"},
-			{http.MethodGet, "/api/v1/unknown"},
+			{http.MethodGet, "/api/unknown"},
 		} {
 			raw, _ := g.want(tc.method, tc.p, "", http.StatusUnauthorized)
 			if raw != `{"error":"unauthorized"}` {
@@ -653,11 +654,11 @@ func TestEndToEnd(t *testing.T) {
 		}
 		g.want(http.MethodGet, "/healthz", "", http.StatusOK)
 
-		raw, _ := o.want(http.MethodGet, "/api/v1/rooms/not-a-uuid", "", http.StatusBadRequest)
+		raw, _ := o.want(http.MethodGet, "/api/rooms/not-a-uuid", "", http.StatusBadRequest)
 		if raw != `{"error":"invalid_room_id"}` {
 			t.Errorf("GET room with bad id: body = %s, want invalid_room_id", raw)
 		}
-		if rooms := getJSON[[]roomJSON](t, o, "/api/v1/rooms"); len(rooms) != 1 || rooms[0].ID != roomID {
+		if rooms := getJSON[[]roomJSON](t, o, "/api/rooms"); len(rooms) != 1 || rooms[0].ID != roomID {
 			t.Errorf("list = %+v, want the one room", rooms)
 		}
 
@@ -728,7 +729,7 @@ func TestEndToEnd(t *testing.T) {
 				t.Errorf("%s: body = %s, want %s", tc.name, raw, tc.code)
 			}
 		}
-		raw, _ := o.want(http.MethodPost, "/api/v1/rooms/not-a-uuid/versions", "", http.StatusBadRequest)
+		raw, _ := o.want(http.MethodPost, "/api/rooms/not-a-uuid/versions", "", http.StatusBadRequest)
 		if raw != `{"error":"invalid_room_id"}` {
 			t.Errorf("bad room id: body = %s, want invalid_room_id", raw)
 		}
@@ -747,7 +748,7 @@ func TestEndToEnd(t *testing.T) {
 		verA = decode[versionJSON](t, raw)
 		if verA.ID != up.AudioID || verA.SlotLabel != "A" || verA.Position != 1 || verA.DisplayName != "mix" ||
 			verA.FileSizeBytes != freeMaxFile || verA.ProcessingStatus != "pending" || verA.AccessStatus != "active" ||
-			verA.WaveformPeaks != nil || verA.DurationMS != nil {
+			verA.WaveformPeaks != nil || verA.DurationMS != nil || verA.Lufs != nil {
 			t.Errorf("version A = %s", raw)
 		}
 
@@ -767,7 +768,7 @@ func TestEndToEnd(t *testing.T) {
 		if got := decode[versionJSON](t, raw); got.ID != verA.ID {
 			t.Errorf("replay confirmed another version: %s", raw)
 		}
-		me := getJSON[meJSON](t, o, "/api/v1/subscriptions/me")
+		me := getJSON[meJSON](t, o, "/api/subscriptions/me")
 		if me.UploadsUsed != 1 || me.StorageUsedBytes != freeMaxFile {
 			t.Errorf("me = uploads %d, storage %d; want 1 and %d", me.UploadsUsed, me.StorageUsedBytes, freeMaxFile)
 		}
@@ -794,7 +795,7 @@ func TestEndToEnd(t *testing.T) {
 		if subject != audio.FileDeleteJobsSubject || len(del.Files) != 1 || del.Files[0].S3OriginalKey != "audio-original/"+up.AudioID+".wav" {
 			t.Errorf("cleanup job = %s %s", subject, data)
 		}
-		if me := getJSON[meJSON](t, o, "/api/v1/subscriptions/me"); me.UploadsUsed != 1 {
+		if me := getJSON[meJSON](t, o, "/api/subscriptions/me"); me.UploadsUsed != 1 {
 			t.Errorf("uploads_used = %d after a rejected file, want 1", me.UploadsUsed)
 		}
 	})
@@ -814,7 +815,7 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("события аудио двигают статус версии", func(t *testing.T) {
 		o, s, g := owner.as(t), stranger.as(t), guest.as(t)
-		stream, download := "/api/v1/versions/"+verA.ID+"/stream", "/api/v1/versions/"+verA.ID+"/download"
+		stream, download := "/api/versions/"+verA.ID+"/stream", "/api/versions/"+verA.ID+"/download"
 		raw, _ := o.want(http.MethodGet, stream, "", http.StatusConflict)
 		if raw != `{"error":"version_not_ready"}` {
 			t.Errorf("stream before ready: body = %s, want version_not_ready", raw)
@@ -828,8 +829,11 @@ func TestEndToEnd(t *testing.T) {
 		audio.Ready(events, roomID, verA.ID, ownerID, "audio-stream/"+verA.ID+"/index.m3u8", 12.3456, -14.2, []float32{0.5, 1, 0.25})
 		waitUntil(t, "ready", func() bool { return version(t, o, roomID, verA.ID).ProcessingStatus == "ready" })
 		v := version(t, o, roomID, verA.ID)
-		if len(v.WaveformPeaks) != 3 || v.DurationMS == nil || *v.DurationMS != 12346 {
-			t.Errorf("version = peaks %v, duration %v; want 3 peaks and 12346 ms", v.WaveformPeaks, v.DurationMS)
+		// lufs в базе REAL (float4): -14.2 возвращается как float64(float32(-14.2)).
+		if len(v.WaveformPeaks) != 3 || v.DurationMS == nil || *v.DurationMS != 12346 ||
+			v.Lufs == nil || *v.Lufs != float64(float32(-14.2)) {
+			t.Errorf("version = peaks %v, duration %v, lufs %v; want 3 peaks, 12346 ms and -14.2 LUFS",
+				v.WaveformPeaks, v.DurationMS, v.Lufs)
 		}
 
 		// Повторная доставка и поздний failed не откатывают готовую версию.
@@ -844,7 +848,7 @@ func TestEndToEnd(t *testing.T) {
 		// нарезки в плейлисте — относительные адреса: плеер разрешает их
 		// относительно плейлиста, на stream/{file}, где сервис проверяет
 		// доступ к каждому файлу и перенаправляет на подписанную ссылку S3.
-		files := "/api/v1/versions/" + verA.ID + "/stream/"
+		files := "/api/versions/" + verA.ID + "/stream/"
 		raw, _ = o.want(http.MethodGet, stream, "", http.StatusOK)
 		if raw != `{"url":"`+files+`index.m3u8"}` {
 			t.Fatalf("stream = %s, want the service-side manifest address", raw)
@@ -877,8 +881,8 @@ func TestEndToEnd(t *testing.T) {
 				t.Errorf("file %s: body = %s, want invalid_file", name, raw)
 			}
 		}
-		g.want(http.MethodGet, "/api/v1/versions/"+uuid.NewString()+"/stream/index.m3u8", "", http.StatusNotFound)
-		raw, _ = g.want(http.MethodGet, "/api/v1/versions/not-a-uuid/stream/index.m3u8", "", http.StatusBadRequest)
+		g.want(http.MethodGet, "/api/versions/"+uuid.NewString()+"/stream/index.m3u8", "", http.StatusNotFound)
+		raw, _ = g.want(http.MethodGet, "/api/versions/not-a-uuid/stream/index.m3u8", "", http.StatusBadRequest)
 		if raw != `{"error":"invalid_version_id"}` {
 			t.Errorf("bad version id: body = %s, want invalid_version_id", raw)
 		}
@@ -962,7 +966,7 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("комментарии: гость, пользователь и владелец", func(t *testing.T) {
 		o, s, g := owner.as(t), stranger.as(t), guest.as(t)
-		p := "/api/v1/s/" + slug + "/comments"
+		p := "/api/s/" + slug + "/comments"
 		for _, tc := range []struct {
 			name, req string
 			status    int
@@ -1041,7 +1045,7 @@ func TestEndToEnd(t *testing.T) {
 		if n, _ := rdb.Get(ctx, commentKey).Int(); n != 8 {
 			t.Fatalf("comment counter = %d before the flood, want 8", n)
 		}
-		p := "/api/v1/s/" + slug + "/comments"
+		p := "/api/s/" + slug + "/comments"
 		req := `{"version_id":"` + uuid.NewString() + `","timestamp_ms":0,"body":"spam","guest_name":"Bob"}`
 		for i := 0; i < commentsPerMinute-8; i++ {
 			// Заявка отвергается по делу (версии нет), но попытку списывает.
@@ -1061,12 +1065,12 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("ссылка с паролем: unlock, гостевой токен и смена пароля", func(t *testing.T) {
 		o, s, g := owner.as(t), stranger.as(t), guest.as(t)
-		view, p := "/api/v1/s/"+slug, path(roomID, "")
+		view, p := "/api/s/"+slug, path(roomID, "")
 		raw, _ := g.want(http.MethodGet, view, "", http.StatusOK)
 		if rm := decode[roomJSON](t, raw); len(rm.Versions) != 2 || rm.Comments == nil {
 			t.Errorf("public view = %d versions, comments nil = %v; want 2 versions and a comments array", len(rm.Versions), rm.Comments == nil)
 		}
-		g.want(http.MethodGet, "/api/v1/s/unknown-slug", "", http.StatusNotFound)
+		g.want(http.MethodGet, "/api/s/unknown-slug", "", http.StatusNotFound)
 		raw, _ = g.want(http.MethodPost, view+"/unlock", `{"password":"1234"}`, http.StatusBadRequest)
 		if raw != `{"error":"password_not_required"}` {
 			t.Errorf("unlock public room: body = %s, want password_not_required", raw)
@@ -1080,11 +1084,11 @@ func TestEndToEnd(t *testing.T) {
 		if raw != `{"error":"password_required"}` {
 			t.Errorf("password room without token: body = %s, want password_required", raw)
 		}
-		raw, _ = g.want(http.MethodGet, "/api/v1/versions/"+verA.ID+"/stream", "", http.StatusUnauthorized)
+		raw, _ = g.want(http.MethodGet, "/api/versions/"+verA.ID+"/stream", "", http.StatusUnauthorized)
 		if raw != `{"error":"password_required"}` {
 			t.Errorf("stream in password room without token: body = %s, want password_required", raw)
 		}
-		raw, _ = g.want(http.MethodGet, "/api/v1/versions/"+verA.ID+"/stream/index.m3u8", "", http.StatusUnauthorized)
+		raw, _ = g.want(http.MethodGet, "/api/versions/"+verA.ID+"/stream/index.m3u8", "", http.StatusUnauthorized)
 		if raw != `{"error":"password_required"}` {
 			t.Errorf("manifest in password room without token: body = %s, want password_required", raw)
 		}
@@ -1117,13 +1121,13 @@ func TestEndToEnd(t *testing.T) {
 
 		bob := &client{t: t, base: srv.URL, token: token.GuestToken}
 		bob.want(http.MethodGet, view, "", http.StatusOK)
-		bob.want(http.MethodGet, "/api/v1/versions/"+verA.ID+"/stream", "", http.StatusOK)
-		raw, _ = bob.want(http.MethodGet, "/api/v1/versions/"+verA.ID+"/stream/index.m3u8", "", http.StatusOK)
+		bob.want(http.MethodGet, "/api/versions/"+verA.ID+"/stream", "", http.StatusOK)
+		raw, _ = bob.want(http.MethodGet, "/api/versions/"+verA.ID+"/stream/index.m3u8", "", http.StatusOK)
 		if !strings.HasPrefix(raw, "#EXTM3U") {
 			t.Errorf("guest manifest = %q, want the playlist", raw)
 		}
 		// Слушать может, скачать — нет: владелец скачивание не открывал.
-		raw, _ = bob.want(http.MethodGet, "/api/v1/versions/"+verA.ID+"/download", "", http.StatusForbidden)
+		raw, _ = bob.want(http.MethodGet, "/api/versions/"+verA.ID+"/download", "", http.StatusForbidden)
 		if raw != `{"error":"download_disabled"}` {
 			t.Errorf("guest download in a password room: body = %s, want download_disabled", raw)
 		}
@@ -1150,9 +1154,9 @@ func TestEndToEnd(t *testing.T) {
 		if raw != `{"error":"password_not_required"}` {
 			t.Errorf("unlock private room: body = %s, want password_not_required", raw)
 		}
-		s.want(http.MethodGet, "/api/v1/versions/"+verA.ID+"/stream", "", http.StatusForbidden)
+		s.want(http.MethodGet, "/api/versions/"+verA.ID+"/stream", "", http.StatusForbidden)
 		o.want(http.MethodGet, view, "", http.StatusOK)
-		o.want(http.MethodGet, "/api/v1/versions/"+verA.ID+"/stream", "", http.StatusOK)
+		o.want(http.MethodGet, "/api/versions/"+verA.ID+"/stream", "", http.StatusOK)
 	})
 
 	t.Run("лимит загрузок Free не возвращается при удалении версий", func(t *testing.T) {
@@ -1187,7 +1191,7 @@ func TestEndToEnd(t *testing.T) {
 					return json.Unmarshal(data, &job) == nil && len(job.Files) == 1 && job.Files[0].S3StreamPrefix == "audio-stream/"+v.ID
 				})
 			}
-			if got := getJSON[meJSON](t, o, "/api/v1/subscriptions/me").UploadsUsed; got != used+1 {
+			if got := getJSON[meJSON](t, o, "/api/subscriptions/me").UploadsUsed; got != used+1 {
 				t.Fatalf("uploads_used = %d after %d uploads; deletes must not refund", got, used+1)
 			}
 		}
@@ -1201,7 +1205,7 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("событие подписки замораживает и размораживает по тарифу", func(t *testing.T) {
 		o, s, g := owner.as(t), stranger.as(t), guest.as(t)
-		me := func() meJSON { return getJSON[meJSON](t, o, "/api/v1/subscriptions/me") }
+		me := func() meJSON { return getJSON[meJSON](t, o, "/api/subscriptions/me") }
 		purgeDate := func(versionID string) *time.Time {
 			var at *time.Time
 			if err := pool.QueryRow(ctx, `SELECT delete_scheduled_at FROM rooms.audio_versions WHERE id = $1`, versionID).Scan(&at); err != nil {
@@ -1218,7 +1222,7 @@ func TestEndToEnd(t *testing.T) {
 			m.MaxFileSizeBytes != 524288000 || m.UploadsUsed != 6 || m.MaxUploads != nil {
 			t.Errorf("me on Pro = %+v", m)
 		}
-		raw, _ := o.want(http.MethodPost, "/api/v1/rooms", `{"title":"Second"}`, http.StatusCreated)
+		raw, _ := o.want(http.MethodPost, "/api/rooms", `{"title":"Second"}`, http.StatusCreated)
 		room2 := decode[roomJSON](t, raw)
 		// Файл больше предела Free выдаётся без отказа.
 		issueUpload(t, o, roomID, "long.wav", freeMaxFile+1)
@@ -1243,7 +1247,7 @@ func TestEndToEnd(t *testing.T) {
 		if m := me(); m.RoomsUsed != 1 || m.MaxUploads == nil || *m.MaxUploads != 6 {
 			t.Errorf("me on Free again = %+v, want 1 active room and the upload limit back", m)
 		}
-		rooms := getJSON[[]roomJSON](t, o, "/api/v1/rooms")
+		rooms := getJSON[[]roomJSON](t, o, "/api/rooms")
 		if len(rooms) != 2 || rooms[0].ID != room2.ID || rooms[0].AccessStatus != "active" || rooms[1].AccessStatus != "frozen" || rooms[1].PlanTier != "free" {
 			t.Errorf("rooms = %+v, want the newest active and the older one frozen on Free", rooms)
 		}
@@ -1270,14 +1274,14 @@ func TestEndToEnd(t *testing.T) {
 			method, p, code string
 			status          int
 		}{
-			{http.MethodGet, "/api/v1/versions/" + verA.ID + "/stream", "room_frozen", http.StatusPaymentRequired},
-			{http.MethodGet, "/api/v1/versions/" + verA.ID + "/stream/index.m3u8", "room_frozen", http.StatusPaymentRequired},
-			{http.MethodGet, "/api/v1/versions/" + verA.ID + "/download", "room_frozen", http.StatusPaymentRequired},
+			{http.MethodGet, "/api/versions/" + verA.ID + "/stream", "room_frozen", http.StatusPaymentRequired},
+			{http.MethodGet, "/api/versions/" + verA.ID + "/stream/index.m3u8", "room_frozen", http.StatusPaymentRequired},
+			{http.MethodGet, "/api/versions/" + verA.ID + "/download", "room_frozen", http.StatusPaymentRequired},
 			{http.MethodPost, path(roomID, "/versions/upload-url"), "room_frozen", http.StatusForbidden},
 			{http.MethodPost, path(room2.ID, "/versions/upload-url"), "upload_limit_reached", http.StatusForbidden},
-			{http.MethodGet, "/api/v1/versions/" + verE.ID + "/stream", "version_frozen", http.StatusPaymentRequired},
-			{http.MethodGet, "/api/v1/versions/" + verE.ID + "/stream/seg_000.m4s", "version_frozen", http.StatusPaymentRequired},
-			{http.MethodGet, "/api/v1/versions/" + verE.ID + "/download", "version_frozen", http.StatusPaymentRequired},
+			{http.MethodGet, "/api/versions/" + verE.ID + "/stream", "version_frozen", http.StatusPaymentRequired},
+			{http.MethodGet, "/api/versions/" + verE.ID + "/stream/seg_000.m4s", "version_frozen", http.StatusPaymentRequired},
+			{http.MethodGet, "/api/versions/" + verE.ID + "/download", "version_frozen", http.StatusPaymentRequired},
 		} {
 			raw, _ := o.want(tc.method, tc.p, `{"file_name":"x.wav","file_size_bytes":2048}`, tc.status)
 			if raw != `{"error":"`+tc.code+`"}` {
@@ -1285,10 +1289,10 @@ func TestEndToEnd(t *testing.T) {
 			}
 		}
 		// Гость видит только доступное: вторую комнату целиком, в ней — две версии.
-		if rm := getJSON[roomJSON](t, g, "/api/v1/s/"+room2.ShareSlug); len(rm.Versions) != 2 {
+		if rm := getJSON[roomJSON](t, g, "/api/s/"+room2.ShareSlug); len(rm.Versions) != 2 {
 			t.Errorf("share view shows %d versions of a Free room, want 2", len(rm.Versions))
 		}
-		raw, _ = o.want(http.MethodGet, "/api/v1/s/"+slug, "", http.StatusPaymentRequired)
+		raw, _ = o.want(http.MethodGet, "/api/s/"+slug, "", http.StatusPaymentRequired)
 		if raw != `{"error":"room_frozen"}` {
 			t.Errorf("owner opens a frozen room by link: body = %s, want room_frozen", raw)
 		}
@@ -1309,13 +1313,13 @@ func TestEndToEnd(t *testing.T) {
 		if rm := decode[roomJSON](t, raw); rm.AccessStatus != "active" || rm.PlanTier != "pro" {
 			t.Errorf("room = %s, want active Pro", raw)
 		}
-		o.want(http.MethodGet, "/api/v1/versions/"+verA.ID+"/stream", "", http.StatusOK)
+		o.want(http.MethodGet, "/api/versions/"+verA.ID+"/stream", "", http.StatusOK)
 		if purgeDate(verA.ID) != nil || purgeDate(verE.ID) != nil {
 			t.Errorf("purge dates survived the unfreeze")
 		}
 
 		// Тариф соседа не задет.
-		if m := getJSON[meJSON](t, s, "/api/v1/subscriptions/me"); m.PlanTier != "free" {
+		if m := getJSON[meJSON](t, s, "/api/subscriptions/me"); m.PlanTier != "free" {
 			t.Errorf("stranger plan = %s after owner's events, want free", m.PlanTier)
 		}
 
@@ -1341,9 +1345,9 @@ func TestEndToEnd(t *testing.T) {
 	t.Run("tmp: событие о смене тарифа через эндпоинт", func(t *testing.T) {
 		o, s, g := owner.as(t), stranger.as(t), guest.as(t)
 		admin := &client{t: t, base: srv.URL, token: adminToken(t)}
-		const p = "/api/v1/tmp/subscription-changed"
+		const p = "/api/tmp/subscription-changed"
 		toPro := `{"user_id":"` + strangerID + `","plan_tier":"pro"}`
-		me := func() string { return getJSON[meJSON](t, s, "/api/v1/subscriptions/me").PlanTier }
+		me := func() string { return getJSON[meJSON](t, s, "/api/subscriptions/me").PlanTier }
 
 		// Только admin: пользователь получает 403, гость — 401; тариф не меняется.
 		o.want(http.MethodPost, p, toPro, http.StatusForbidden)

@@ -9,7 +9,7 @@ import (
 	"github.com/mxbillx/audio-approve/pkg/middleware"
 )
 
-// Group — маршруты с общим префиксом (например "/api/v1").
+// Group — маршруты с общим префиксом (например "/api").
 type Group struct {
 	mux    *http.ServeMux
 	prefix string

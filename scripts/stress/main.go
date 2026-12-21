@@ -310,7 +310,7 @@ func flushRateLimits() error {
 func registerOne(u *user) error {
 	xff := map[string]string{"X-Forwarded-For": randomIP()}
 	status, _, err := retryAfterFlush(func() (int, string) {
-		return call("POST", authBase+"/api/v1/auth/send-code", `{"email":"`+u.email+`"}`, "", xff)
+		return call("POST", authBase+"/api/auth/send-code", `{"email":"`+u.email+`"}`, "", xff)
 	}, "send-code")
 	if err != nil {
 		return err
@@ -323,7 +323,7 @@ func registerOne(u *user) error {
 		return err
 	}
 	status, body, err := retryAfterFlush(func() (int, string) {
-		return call("POST", authBase+"/api/v1/auth/verify-code", `{"email":"`+u.email+`","code":"`+code+`"}`, "", xff)
+		return call("POST", authBase+"/api/auth/verify-code", `{"email":"`+u.email+`","code":"`+code+`"}`, "", xff)
 	}, "verify-code")
 	if err != nil {
 		return err
@@ -335,7 +335,7 @@ func registerOne(u *user) error {
 		return fmt.Errorf("verify-code: нет access_token")
 	}
 	u.token = access.AccessToken
-	status, body = call("GET", authBase+"/api/v1/auth/me", "", u.authHeader(), nil)
+	status, body = call("GET", authBase+"/api/auth/me", "", u.authHeader(), nil)
 	if status != http.StatusOK {
 		return fmt.Errorf("auth/me: %d %s", status, body)
 	}
@@ -421,7 +421,7 @@ func upgradeAll(cfg *config, users []*user) {
 				// на ±proJitter, а не бьёт одной миллисекундой.
 				time.Sleep(time.Duration(rand.Int63n(int64(2*cfg.proJitter))) - cfg.proJitter)
 				body := `{"user_id":"` + u.id + `","plan_tier":"pro"}`
-				status, resp := call("POST", cfg.roomsURL+"/api/v1/tmp/subscription-changed", body, admin, nil)
+				status, resp := call("POST", cfg.roomsURL+"/api/tmp/subscription-changed", body, admin, nil)
 				mu.Lock()
 				defer mu.Unlock()
 				if status == http.StatusAccepted {
@@ -518,7 +518,7 @@ func uploadOne(u *user, name, file string) *uploadResult {
 	// одной уходит в комнату другой — confirm отвечает 403 forbidden.
 	u.mu.Lock()
 	if u.roomID == "" {
-		status, body := call("POST", roomsBase+"/api/v1/rooms", `{"title":"Stress `+fmt.Sprint(u.idx)+`"}`, u.authHeader(), nil)
+		status, body := call("POST", roomsBase+"/api/rooms", `{"title":"Stress `+fmt.Sprint(u.idx)+`"}`, u.authHeader(), nil)
 		if status != http.StatusCreated {
 			u.mu.Unlock()
 			return fail("create room: %d %s", status, body)
@@ -537,7 +537,7 @@ func uploadOne(u *user, name, file string) *uploadResult {
 		return fail("file: %v", err)
 	}
 	req := fmt.Sprintf(`{"file_name":"%s%s","file_size_bytes":%d,"display_name":"%s"}`, name, filepath.Ext(file), st.Size(), name)
-	status, body := call("POST", roomsBase+"/api/v1/rooms/"+roomID+"/versions/upload-url", req, u.authHeader(), nil)
+	status, body := call("POST", roomsBase+"/api/rooms/"+roomID+"/versions/upload-url", req, u.authHeader(), nil)
 	if status != http.StatusOK {
 		return fail("upload-url: %d %s", status, body)
 	}
@@ -556,7 +556,7 @@ func uploadOne(u *user, name, file string) *uploadResult {
 	}
 
 	// Токен подтверждения уходит заголовком, не телом.
-	status, body = call("POST", roomsBase+"/api/v1/rooms/"+roomID+"/versions", "{}", u.authHeader(),
+	status, body = call("POST", roomsBase+"/api/rooms/"+roomID+"/versions", "{}", u.authHeader(),
 		map[string]string{"X-Transcode-Token": pre.TranscodeToken})
 	if status != http.StatusCreated {
 		return fail("confirm: %d %s", status, body)
@@ -604,7 +604,7 @@ func summary(cfg *config, users []*user, results []*uploadResult, started time.T
 	for len(pending) > 0 && time.Now().Before(deadline) {
 		time.Sleep(2 * time.Second)
 		for roomID, rs := range pending {
-			status, body := call("GET", roomsBase+"/api/v1/rooms/"+roomID, "", rs[0].u.authHeader(), nil)
+			status, body := call("GET", roomsBase+"/api/rooms/"+roomID, "", rs[0].u.authHeader(), nil)
 			if status != http.StatusOK {
 				continue
 			}
@@ -699,7 +699,7 @@ func cleanupRooms(users []*user) {
 		wg.Add(1)
 		go func(u *user) {
 			defer wg.Done()
-			call("DELETE", roomsBase+"/api/v1/rooms/"+u.roomID, "", u.authHeader(), nil)
+			call("DELETE", roomsBase+"/api/rooms/"+u.roomID, "", u.authHeader(), nil)
 		}(u)
 	}
 	wg.Wait()

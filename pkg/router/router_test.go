@@ -25,7 +25,7 @@ func token(t *testing.T, role accesstoken.Role) string {
 }
 
 // newTestServer собирает mux как main сервиса: /healthz вне группы, остальные
-// маршруты — в группе /api/v1, каждые со своим правом доступа. who пишет в
+// маршруты — в группе /api, каждые со своим правом доступа. who пишет в
 // ответ id из токена или «guest».
 func newTestServer() http.Handler {
 	who := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,14 +38,14 @@ func newTestServer() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	api := New(mux, "/api/v1", middleware.NewAuth(testSecret))
+	api := New(mux, "/api", middleware.NewAuth(testSecret))
 	api.HandleFunc("GET", "/rooms/{room_id}", func(w http.ResponseWriter, r *http.Request) {
 		who(w, r)
 		w.Write([]byte(" " + r.PathValue("room_id")))
 	})
 	api.Public("POST", "/auth/refresh", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	api.Optional("GET", "/s/{share_slug}", who)
-	api.AdminOnly("POST", "/admin/block-user", who)
+	api.AdminOnly("POST", "/auth/admin/block-user", who)
 	return mux
 }
 
@@ -64,25 +64,25 @@ func TestGroup(t *testing.T) {
 		{"healthz вне группы без токена", http.MethodGet, "/healthz", "", http.StatusOK, ""},
 		{"вне группы без токена — обычный 404", http.MethodGet, "/nothing", "", http.StatusNotFound, ""},
 
-		{"публичный маршрут без токена", http.MethodPost, "/api/v1/auth/refresh", "", http.StatusNoContent, ""},
-		{"публичный маршрут с токеном тоже проходит", http.MethodPost, "/api/v1/auth/refresh", user, http.StatusNoContent, ""},
-		{"публичный маршрут по другому методу без токена закрыт", http.MethodGet, "/api/v1/auth/refresh", "", http.StatusUnauthorized, `{"error":"unauthorized"}`},
+		{"публичный маршрут без токена", http.MethodPost, "/api/auth/refresh", "", http.StatusNoContent, ""},
+		{"публичный маршрут с токеном тоже проходит", http.MethodPost, "/api/auth/refresh", user, http.StatusNoContent, ""},
+		{"публичный маршрут по другому методу без токена закрыт", http.MethodGet, "/api/auth/refresh", "", http.StatusUnauthorized, `{"error":"unauthorized"}`},
 
-		{"защищённый маршрут без токена", http.MethodGet, "/api/v1/rooms/abc", "", http.StatusUnauthorized, `{"error":"unauthorized"}`},
-		{"защищённый маршрут с токеном и PathValue", http.MethodGet, "/api/v1/rooms/abc", user, http.StatusOK, testUserID + " abc"},
-		{"защищённый маршрут по другому методу без токена закрыт", http.MethodPost, "/api/v1/rooms/abc", "", http.StatusUnauthorized, ""},
+		{"защищённый маршрут без токена", http.MethodGet, "/api/rooms/abc", "", http.StatusUnauthorized, `{"error":"unauthorized"}`},
+		{"защищённый маршрут с токеном и PathValue", http.MethodGet, "/api/rooms/abc", user, http.StatusOK, testUserID + " abc"},
+		{"защищённый маршрут по другому методу без токена закрыт", http.MethodPost, "/api/rooms/abc", "", http.StatusUnauthorized, ""},
 
-		{"Optional без токена — гость", http.MethodGet, "/api/v1/s/x", "", http.StatusOK, "guest"},
-		{"Optional с невалидным токеном — гость", http.MethodGet, "/api/v1/s/x", "Bearer not-a-jwt", http.StatusOK, "guest"},
-		{"Optional с токеном — пользователь", http.MethodGet, "/api/v1/s/x", user, http.StatusOK, testUserID},
-		{"Optional по другому методу без токена закрыт", http.MethodPost, "/api/v1/s/x", "", http.StatusUnauthorized, ""},
+		{"Optional без токена — гость", http.MethodGet, "/api/s/x", "", http.StatusOK, "guest"},
+		{"Optional с невалидным токеном — гость", http.MethodGet, "/api/s/x", "Bearer not-a-jwt", http.StatusOK, "guest"},
+		{"Optional с токеном — пользователь", http.MethodGet, "/api/s/x", user, http.StatusOK, testUserID},
+		{"Optional по другому методу без токена закрыт", http.MethodPost, "/api/s/x", "", http.StatusUnauthorized, ""},
 
-		{"админский маршрут без токена", http.MethodPost, "/api/v1/admin/block-user", "", http.StatusUnauthorized, `{"error":"unauthorized"}`},
-		{"user на админском маршруте", http.MethodPost, "/api/v1/admin/block-user", user, http.StatusForbidden, `{"error":"forbidden"}`},
-		{"admin на админском маршруте", http.MethodPost, "/api/v1/admin/block-user", admin, http.StatusOK, testUserID},
+		{"админский маршрут без токена", http.MethodPost, "/api/auth/admin/block-user", "", http.StatusUnauthorized, `{"error":"unauthorized"}`},
+		{"user на админском маршруте", http.MethodPost, "/api/auth/admin/block-user", user, http.StatusForbidden, `{"error":"forbidden"}`},
+		{"admin на админском маршруте", http.MethodPost, "/api/auth/admin/block-user", admin, http.StatusOK, testUserID},
 
-		{"неизвестный маршрут группы без токена неотличим от чужого", http.MethodGet, "/api/v1/nothing", "", http.StatusUnauthorized, `{"error":"unauthorized"}`},
-		{"неизвестный маршрут группы с токеном — 404", http.MethodGet, "/api/v1/nothing", user, http.StatusNotFound, ""},
+		{"неизвестный маршрут группы без токена неотличим от чужого", http.MethodGet, "/api/nothing", "", http.StatusUnauthorized, `{"error":"unauthorized"}`},
+		{"неизвестный маршрут группы с токеном — 404", http.MethodGet, "/api/nothing", user, http.StatusNotFound, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestGroup(t *testing.T) {
 
 func TestGroupUnauthenticatedCarriesWWWAuthenticate(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newTestServer().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/rooms/abc", nil))
+	newTestServer().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/rooms/abc", nil))
 	if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
 		t.Errorf("WWW-Authenticate = %q, want %q", got, "Bearer")
 	}
@@ -120,9 +120,9 @@ func TestGroupNonCanonicalPath(t *testing.T) {
 	user := "Bearer " + token(t, accesstoken.RoleUser)
 
 	for _, tt := range []struct{ target, canonical string }{
-		{"//api/v1/rooms/abc", "/api/v1/rooms/abc"},
-		{"/api/v1/auth/../rooms/abc", "/api/v1/rooms/abc"},
-		{"/healthz/../api/v1/rooms/abc", "/api/v1/rooms/abc"},
+		{"//api/rooms/abc", "/api/rooms/abc"},
+		{"/api/auth/../rooms/abc", "/api/rooms/abc"},
+		{"/healthz/../api/rooms/abc", "/api/rooms/abc"},
 	} {
 		for _, authHeader := range []string{"", user} {
 			req := httptest.NewRequest(http.MethodGet, "http://example.com"+tt.target, nil)
@@ -148,11 +148,11 @@ func TestGroupNonCanonicalPath(t *testing.T) {
 		want       int
 	}{{"", http.StatusUnauthorized}, {user, http.StatusNotFound}} {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/rooms/abc/", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/rooms/abc/", nil)
 		req.Header.Set("Authorization", tc.authHeader)
 		srv.ServeHTTP(rec, req)
 		if rec.Code != tc.want {
-			t.Errorf("GET /api/v1/rooms/abc/ (token %v) status = %d, want %d", tc.authHeader != "", rec.Code, tc.want)
+			t.Errorf("GET /api/rooms/abc/ (token %v) status = %d, want %d", tc.authHeader != "", rec.Code, tc.want)
 		}
 	}
 }

@@ -16,10 +16,10 @@ import (
 	"github.com/mxbillx/audio-approve/services/rooms/internal/core/httputil"
 )
 
-// Handler — POST /api/v1/tmp/subscription-changed: публикует в NATS настоящее
+// Handler — POST /api/tmp/subscription-changed: публикует в NATS настоящее
 // событие subscription.changed — то же, что вышлет будущий subscription service.
 // Тариф применяет сам rooms, прочитав событие, поэтому ответ 202: событие
-// принято, результат видно в GET /api/v1/subscriptions/me пользователя.
+// принято, результат видно в GET /api/subscriptions/me пользователя.
 type Handler struct {
 	pub *nats.Publisher
 }

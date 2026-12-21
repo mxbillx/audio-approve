@@ -9,7 +9,7 @@ import (
 	"github.com/mxbillx/audio-approve/services/rooms/internal/core/httputil"
 )
 
-// Handler — эндпоинт фичи: GET /api/v1/subscriptions/me (защищён access-токеном).
+// Handler — эндпоинт фичи: GET /api/subscriptions/me (защищён access-токеном).
 type Handler struct {
 	subs *Repository
 }
@@ -23,7 +23,7 @@ func (h *Handler) Register(api *router.Group) {
 	api.HandleFunc("GET", "/subscriptions/me", h.me)
 }
 
-// meResponse — тело ответа GET /api/v1/subscriptions/me: тариф, его лимиты и
+// meResponse — тело ответа GET /api/subscriptions/me: тариф, его лимиты и
 // сколько из них занято. -1 и null — без лимита.
 type meResponse struct {
 	PlanTier           Tier  `json:"plan_tier"`

@@ -11,7 +11,7 @@ import (
 	"github.com/mxbillx/audio-approve/services/auth/internal/core/httputil"
 )
 
-// Handler — эндпоинты фичи: GET /api/v1/auth/me (защищён access-токеном).
+// Handler — эндпоинты фичи: GET /api/auth/me (защищён access-токеном).
 type Handler struct {
 	users *Repository
 }
@@ -25,7 +25,7 @@ func (h *Handler) Register(api *router.Group) {
 	api.HandleFunc("GET", "/auth/me", h.me)
 }
 
-// meResponse — тело ответа GET /api/v1/auth/me.
+// meResponse — тело ответа GET /api/auth/me.
 type meResponse struct {
 	ID    string           `json:"id"`
 	Email string           `json:"email"`

@@ -1,0 +1,7 @@
+# Тесты transcoder на настоящем ffmpeg — том же, что в образе сервиса.
+# ffmpeg и его библиотеки берутся из стадии ffmpeg основного Dockerfile
+# (слой общий, повторной сборки нет): тестам нужен go, образу сервиса — нет.
+FROM golang:1.27-alpine
+COPY --from=audio-approve-ffmpeg:local /opt/ffmpeg/bin/ffmpeg /opt/ffmpeg/bin/ffprobe /usr/local/bin/
+COPY --from=audio-approve-ffmpeg:local /usr/lib/libfdk-aac.so* /usr/lib/libmp3lame.so* /usr/lib/
+WORKDIR /src

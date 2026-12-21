@@ -36,15 +36,18 @@ var (
 
 // Version — строка rooms.audio_versions.
 type Version struct {
-	ID               string
-	RoomID           string
-	SlotLabel        string
-	Position         int
-	DisplayName      string
-	S3OriginalKey    string
-	S3StreamKey      *string // ключ плейлиста нарезки; nil, пока нарезки нет
-	WaveformPeaks    []float32
-	DurationMS       *int
+	ID            string
+	RoomID        string
+	SlotLabel     string
+	Position      int
+	DisplayName   string
+	S3OriginalKey string
+	S3StreamKey   *string // ключ плейлиста нарезки; nil, пока нарезки нет
+	WaveformPeaks []float32
+	DurationMS    *int
+	// Lufs — интегрированная громкость (ITU-R BS.1770) из события ready;
+	// nil, пока нарезки нет или она не удалась.
+	Lufs             *float64
 	FileSizeBytes    int64
 	ProcessingStatus ProcessingStatus
 	AccessStatus     AccessStatus
@@ -88,6 +91,7 @@ type VersionResponse struct {
 	DisplayName      string           `json:"display_name"`
 	WaveformPeaks    []float32        `json:"waveform_peaks"`
 	DurationMS       *int             `json:"duration_ms"`
+	Lufs             *float64         `json:"lufs"`
 	FileSizeBytes    int64            `json:"file_size_bytes"`
 	ProcessingStatus ProcessingStatus `json:"processing_status"`
 	AccessStatus     AccessStatus     `json:"access_status"`
@@ -104,6 +108,7 @@ func NewVersionResponse(v Version) VersionResponse {
 		DisplayName:      v.DisplayName,
 		WaveformPeaks:    v.WaveformPeaks,
 		DurationMS:       v.DurationMS,
+		Lufs:             v.Lufs,
 		FileSizeBytes:    v.FileSizeBytes,
 		ProcessingStatus: v.ProcessingStatus,
 		AccessStatus:     v.AccessStatus,

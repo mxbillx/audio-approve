@@ -210,7 +210,7 @@ func TestEndToEnd(t *testing.T) {
 	sendCode := func(t *testing.T) string {
 		t.Helper()
 		rdb.Del(ctx, cooldownPrefix+canonical)
-		c.want("POST", "/api/v1/auth/send-code", body(map[string]string{"email": email}), http.StatusOK)
+		c.want("POST", "/api/auth/send-code", body(map[string]string{"email": email}), http.StatusOK)
 		return mailCatcher.lastCode(t)
 	}
 
@@ -221,7 +221,7 @@ func TestEndToEnd(t *testing.T) {
 	)
 
 	t.Run("send-code отклоняет невалидный email", func(t *testing.T) {
-		raw, _ := c.want("POST", "/api/v1/auth/send-code", `{"email":"not-an-email"}`, http.StatusBadRequest)
+		raw, _ := c.want("POST", "/api/auth/send-code", `{"email":"not-an-email"}`, http.StatusBadRequest)
 		if raw != `{"error":"invalid_email"}` {
 			t.Errorf("body = %s, want invalid_email", raw)
 		}
@@ -231,7 +231,7 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	t.Run("send-code отправляет письмо с кодом", func(t *testing.T) {
-		raw, _ := c.want("POST", "/api/v1/auth/send-code", body(map[string]string{"email": email}), http.StatusOK)
+		raw, _ := c.want("POST", "/api/auth/send-code", body(map[string]string{"email": email}), http.StatusOK)
 		resp := decode(t, raw)
 		if resp["expires_in"] != float64(300) || resp["resend_after"] != float64(60) {
 			t.Errorf("body = %s, want expires_in 300 and resend_after 60", raw)
@@ -247,7 +247,7 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	t.Run("повторная отправка упирается в кулдаун", func(t *testing.T) {
-		status, raw, header := c.call("POST", "/api/v1/auth/send-code", body(map[string]string{"email": email}))
+		status, raw, header := c.call("POST", "/api/auth/send-code", body(map[string]string{"email": email}))
 		if status != http.StatusTooManyRequests || raw != `{"error":"cooldown"}` {
 			t.Errorf("status = %d body = %s, want 429 cooldown", status, raw)
 		}
@@ -272,7 +272,7 @@ func TestEndToEnd(t *testing.T) {
 			wrong = "111111"
 		}
 		for i := 1; i <= 3; i++ {
-			raw, _ := c.want("POST", "/api/v1/auth/verify-code", verify(wrong), http.StatusBadRequest)
+			raw, _ := c.want("POST", "/api/auth/verify-code", verify(wrong), http.StatusBadRequest)
 			if raw != `{"error":"invalid_code"}` {
 				t.Errorf("attempt %d: body = %s, want invalid_code", i, raw)
 			}
@@ -285,7 +285,7 @@ func TestEndToEnd(t *testing.T) {
 			}
 		}
 		// Верный код уже не помогает: попытки исчерпаны, запись удалена.
-		raw, _ := c.want("POST", "/api/v1/auth/verify-code", verify(code), http.StatusBadRequest)
+		raw, _ := c.want("POST", "/api/auth/verify-code", verify(code), http.StatusBadRequest)
 		if raw != `{"error":"invalid_code"}` {
 			t.Errorf("exhausted code: body = %s, want invalid_code", raw)
 		}
@@ -297,7 +297,7 @@ func TestEndToEnd(t *testing.T) {
 	t.Run("письмо не ушло — кулдаун снимается", func(t *testing.T) {
 		rdb.Del(ctx, cooldownPrefix+canonical) // кулдаун от прошлой успешной отправки
 		mailCatcher.setFail(errors.New("mail down"))
-		raw, _ := c.want("POST", "/api/v1/auth/send-code", body(map[string]string{"email": email}), http.StatusServiceUnavailable)
+		raw, _ := c.want("POST", "/api/auth/send-code", body(map[string]string{"email": email}), http.StatusServiceUnavailable)
 		if raw != `{"error":"service_unavailable"}` {
 			t.Errorf("body = %s, want service_unavailable", raw)
 		}
@@ -309,12 +309,12 @@ func TestEndToEnd(t *testing.T) {
 			}
 		}
 		// Сразу после сбоя запрос проходит без ожидания кулдауна.
-		c.want("POST", "/api/v1/auth/send-code", body(map[string]string{"email": email}), http.StatusOK)
+		c.want("POST", "/api/auth/send-code", body(map[string]string{"email": email}), http.StatusOK)
 		code = mailCatcher.lastCode(t)
 	})
 
 	t.Run("verify-code создаёт пользователя и сессию", func(t *testing.T) {
-		raw, header := c.want("POST", "/api/v1/auth/verify-code", verify(code), http.StatusOK)
+		raw, header := c.want("POST", "/api/auth/verify-code", verify(code), http.StatusOK)
 		access, _ := decode(t, raw)["access_token"].(string)
 		if access == "" {
 			t.Fatalf("body = %s, want access_token", raw)
@@ -327,8 +327,8 @@ func TestEndToEnd(t *testing.T) {
 		}
 		ck := cookies[0]
 		if ck.Name != "refresh_token" || !ck.HttpOnly || !ck.Secure || ck.SameSite != http.SameSiteLaxMode ||
-			ck.Path != "/api/v1/auth" || ck.MaxAge != 30*24*3600 {
-			t.Errorf("cookie = %+v, want HttpOnly Secure SameSite=Lax Path=/api/v1/auth MaxAge=30d", ck)
+			ck.Path != "/api/auth" || ck.MaxAge != 30*24*3600 {
+			t.Errorf("cookie = %+v, want HttpOnly Secure SameSite=Lax Path=/api/auth MaxAge=30d", ck)
 		}
 		if c.cookie == "" {
 			t.Fatal("refresh cookie is empty")
@@ -350,14 +350,14 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	t.Run("код одноразовый", func(t *testing.T) {
-		raw, _ := c.want("POST", "/api/v1/auth/verify-code", verify(code), http.StatusBadRequest)
+		raw, _ := c.want("POST", "/api/auth/verify-code", verify(code), http.StatusBadRequest)
 		if raw != `{"error":"invalid_code"}` {
 			t.Errorf("body = %s, want invalid_code", raw)
 		}
 	})
 
 	t.Run("me возвращает пользователя", func(t *testing.T) {
-		raw, _ := c.want("GET", "/api/v1/auth/me", "", http.StatusOK)
+		raw, _ := c.want("GET", "/api/auth/me", "", http.StatusOK)
 		me := decode(t, raw)
 		userID, _ = me["id"].(string)
 		if _, err := uuid.Parse(userID); err != nil {
@@ -370,25 +370,25 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("без access-токена защищённое закрыто, публичное открыто", func(t *testing.T) {
 		for _, tc := range []struct{ method, path string }{
-			{"GET", "/api/v1/auth/me"}, {"POST", "/api/v1/auth/logout"}, {"POST", "/api/v1/admin/block-user"},
+			{"GET", "/api/auth/me"}, {"POST", "/api/auth/logout"}, {"POST", "/api/auth/admin/block-user"},
 			// Маршрут группы без токена неотличим от отсутствующего.
-			{"GET", "/api/v1/nothing"},
+			{"GET", "/api/nothing"},
 		} {
 			anon.want(tc.method, tc.path, "", http.StatusUnauthorized)
 		}
 		anon.want("GET", "/healthz", "", http.StatusOK)
-		anon.want("POST", "/api/v1/auth/refresh", "", http.StatusUnauthorized)
+		anon.want("POST", "/api/auth/refresh", "", http.StatusUnauthorized)
 		// Вне группы API — обычный 404.
 		anon.want("GET", "/nothing", "", http.StatusNotFound)
 	})
 
 	t.Run("refresh-токен не проходит как access", func(t *testing.T) {
-		(&client{t: t, base: srv.URL, token: c.cookie}).want("GET", "/api/v1/auth/me", "", http.StatusUnauthorized)
+		(&client{t: t, base: srv.URL, token: c.cookie}).want("GET", "/api/auth/me", "", http.StatusUnauthorized)
 	})
 
 	t.Run("refresh выдаёт новую пару токенов", func(t *testing.T) {
 		oldCookie = c.cookie
-		raw, _ := c.want("POST", "/api/v1/auth/refresh", "", http.StatusOK)
+		raw, _ := c.want("POST", "/api/auth/refresh", "", http.StatusOK)
 		access, _ := decode(t, raw)["access_token"].(string)
 		if access == "" || access == c.token {
 			t.Errorf("access_token = %q, want a new token", access)
@@ -397,19 +397,19 @@ func TestEndToEnd(t *testing.T) {
 			t.Errorf("refresh cookie = %q, want a new token", c.cookie)
 		}
 		c.token = access
-		c.want("GET", "/api/v1/auth/me", "", http.StatusOK)
+		c.want("GET", "/api/auth/me", "", http.StatusOK)
 	})
 
 	t.Run("старый refresh-токен повторно не принимается", func(t *testing.T) {
 		replay := &client{t: t, base: srv.URL, cookie: oldCookie}
-		raw, _ := replay.want("POST", "/api/v1/auth/refresh", "", http.StatusUnauthorized)
+		raw, _ := replay.want("POST", "/api/auth/refresh", "", http.StatusUnauthorized)
 		if raw != `{"error":"unauthorized"}` {
 			t.Errorf("body = %s, want unauthorized", raw)
 		}
 	})
 
 	t.Run("user не проходит на админский маршрут", func(t *testing.T) {
-		raw, _ := c.want("POST", "/api/v1/admin/block-user", body(map[string]string{"user_id": userID}), http.StatusForbidden)
+		raw, _ := c.want("POST", "/api/auth/admin/block-user", body(map[string]string{"user_id": userID}), http.StatusForbidden)
 		if raw != `{"error":"forbidden"}` {
 			t.Errorf("body = %s, want forbidden", raw)
 		}
@@ -419,27 +419,27 @@ func TestEndToEnd(t *testing.T) {
 		if _, err := pool.Exec(ctx, `UPDATE auth.users SET role = 'admin' WHERE email = $1`, canonical); err != nil {
 			t.Fatalf("promote: %v", err)
 		}
-		raw, _ := c.want("POST", "/api/v1/auth/refresh", "", http.StatusOK)
+		raw, _ := c.want("POST", "/api/auth/refresh", "", http.StatusOK)
 		c.token, _ = decode(t, raw)["access_token"].(string)
 
 		// Админа пускает за мидлварь: отказ уже в валидации тела.
-		raw, _ = c.want("POST", "/api/v1/admin/block-user", `{}`, http.StatusBadRequest)
+		raw, _ = c.want("POST", "/api/auth/admin/block-user", `{}`, http.StatusBadRequest)
 		if raw != `{"error":"user_id_or_email_required"}` {
 			t.Errorf("body = %s, want user_id_or_email_required", raw)
 		}
 	})
 
 	t.Run("админ блокирует пользователя", func(t *testing.T) {
-		raw, _ := c.want("POST", "/api/v1/admin/block-user", `{"user_id":"not-a-uuid"}`, http.StatusBadRequest)
+		raw, _ := c.want("POST", "/api/auth/admin/block-user", `{"user_id":"not-a-uuid"}`, http.StatusBadRequest)
 		if raw != `{"error":"invalid_user_id"}` {
 			t.Errorf("body = %s, want invalid_user_id", raw)
 		}
-		raw, _ = c.want("POST", "/api/v1/admin/block-user", body(map[string]string{"user_id": uuid.NewString()}), http.StatusNotFound)
+		raw, _ = c.want("POST", "/api/auth/admin/block-user", body(map[string]string{"user_id": uuid.NewString()}), http.StatusNotFound)
 		if raw != `{"error":"user_not_found"}` {
 			t.Errorf("body = %s, want user_not_found", raw)
 		}
 
-		raw, _ = c.want("POST", "/api/v1/admin/block-user", body(map[string]string{"email": email}), http.StatusOK)
+		raw, _ = c.want("POST", "/api/auth/admin/block-user", body(map[string]string{"email": email}), http.StatusOK)
 		got := decode(t, raw)
 		if got["id"] != userID || got["email"] != canonical || got["is_blocked"] != true {
 			t.Errorf("body = %s, want blocked user %s", raw, userID)
@@ -447,7 +447,7 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	t.Run("заблокированный пользователь не проходит auth", func(t *testing.T) {
-		for _, tc := range []struct{ method, path string }{{"GET", "/api/v1/auth/me"}, {"POST", "/api/v1/auth/refresh"}} {
+		for _, tc := range []struct{ method, path string }{{"GET", "/api/auth/me"}, {"POST", "/api/auth/refresh"}} {
 			raw, _ := c.want(tc.method, tc.path, "", http.StatusForbidden)
 			if raw != `{"error":"user_blocked"}` {
 				t.Errorf("%s: body = %s, want user_blocked", tc.path, raw)
@@ -456,7 +456,7 @@ func TestEndToEnd(t *testing.T) {
 		if c.cookie == "" {
 			t.Errorf("a 403 must not spend the session token")
 		}
-		raw, _ := c.want("POST", "/api/v1/auth/verify-code", verify(sendCode(t)), http.StatusForbidden)
+		raw, _ := c.want("POST", "/api/auth/verify-code", verify(sendCode(t)), http.StatusForbidden)
 		if raw != `{"error":"user_blocked"}` {
 			t.Errorf("verify-code: body = %s, want user_blocked", raw)
 		}
@@ -467,11 +467,11 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("unblock: %v", err)
 		}
 		// Сессия пережила 403: токен не был израсходован.
-		raw, _ := c.want("POST", "/api/v1/auth/refresh", "", http.StatusOK)
+		raw, _ := c.want("POST", "/api/auth/refresh", "", http.StatusOK)
 		c.token, _ = decode(t, raw)["access_token"].(string)
 		oldCookie = c.cookie
 
-		_, header := c.want("POST", "/api/v1/auth/logout", "", http.StatusNoContent)
+		_, header := c.want("POST", "/api/auth/logout", "", http.StatusNoContent)
 		cleared := false
 		for _, ck := range (&http.Response{Header: header}).Cookies() {
 			cleared = cleared || (ck.Name == "refresh_token" && ck.Value == "" && ck.MaxAge <= 0)
@@ -480,7 +480,7 @@ func TestEndToEnd(t *testing.T) {
 			t.Errorf("refresh cookie is not cleared (header %v)", header.Values("Set-Cookie"))
 		}
 
-		(&client{t: t, base: srv.URL, cookie: oldCookie}).want("POST", "/api/v1/auth/refresh", "", http.StatusUnauthorized)
+		(&client{t: t, base: srv.URL, cookie: oldCookie}).want("POST", "/api/auth/refresh", "", http.StatusUnauthorized)
 	})
 
 	t.Run("лимиты входа отсекают заливку", func(t *testing.T) {
@@ -493,9 +493,9 @@ func TestEndToEnd(t *testing.T) {
 			return body(map[string]string{"email": email, "code": "000000"})
 		}
 		for i := 0; i < 30; i++ {
-			flood.want("POST", "/api/v1/auth/verify-code", wrong("nobody-"+uuid.NewString()+"@example.com"), http.StatusBadRequest)
+			flood.want("POST", "/api/auth/verify-code", wrong("nobody-"+uuid.NewString()+"@example.com"), http.StatusBadRequest)
 		}
-		status, raw, header := flood.call("POST", "/api/v1/auth/verify-code", wrong("nobody@example.com"))
+		status, raw, header := flood.call("POST", "/api/auth/verify-code", wrong("nobody@example.com"))
 		if status != http.StatusTooManyRequests || raw != `{"error":"too_many_requests"}` || header.Get("Retry-After") == "" {
 			t.Errorf("31st verify-code: status = %d body = %s Retry-After = %q, want 429 too_many_requests", status, raw, header.Get("Retry-After"))
 		}
@@ -505,10 +505,10 @@ func TestEndToEnd(t *testing.T) {
 		spam := "spam-" + uuid.NewString()[:8] + "@example.com"
 		for i := 0; i < 10; i++ {
 			rdb.Del(ctx, cooldownPrefix+spam)
-			flood.want("POST", "/api/v1/auth/send-code", body(map[string]string{"email": spam}), http.StatusOK)
+			flood.want("POST", "/api/auth/send-code", body(map[string]string{"email": spam}), http.StatusOK)
 		}
 		rdb.Del(ctx, cooldownPrefix+spam)
-		raw, _ = flood.want("POST", "/api/v1/auth/send-code", body(map[string]string{"email": spam}), http.StatusTooManyRequests)
+		raw, _ = flood.want("POST", "/api/auth/send-code", body(map[string]string{"email": spam}), http.StatusTooManyRequests)
 		if raw != `{"error":"too_many_requests"}` {
 			t.Errorf("11th send-code: body = %s, want too_many_requests", raw)
 		}
@@ -516,7 +516,7 @@ func TestEndToEnd(t *testing.T) {
 		// Дневной потолок сервиса исчерпан — отказ даже для нового адреса:
 		// спамер с многих IP не сожжёт квоту почтового провайдера.
 		rdb.Set(ctx, "rl:send-code:global", 100, time.Hour)
-		raw, _ = flood.want("POST", "/api/v1/auth/send-code", body(map[string]string{"email": "fresh-" + uuid.NewString() + "@example.com"}), http.StatusTooManyRequests)
+		raw, _ = flood.want("POST", "/api/auth/send-code", body(map[string]string{"email": "fresh-" + uuid.NewString() + "@example.com"}), http.StatusTooManyRequests)
 		if raw != `{"error":"too_many_requests"}` {
 			t.Errorf("send-code over the global limit: body = %s, want too_many_requests", raw)
 		}
@@ -524,7 +524,7 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	t.Run("слишком большое тело отклоняется", func(t *testing.T) {
-		raw, _ := anon.want("POST", "/api/v1/auth/send-code", strings.Repeat("x", 2048), http.StatusBadRequest)
+		raw, _ := anon.want("POST", "/api/auth/send-code", strings.Repeat("x", 2048), http.StatusBadRequest)
 		if raw != `{"error":"invalid_json"}` {
 			t.Errorf("body = %s, want invalid_json", raw)
 		}

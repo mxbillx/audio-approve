@@ -45,7 +45,7 @@ const (
 	verifyCodeWindow      = time.Minute
 )
 
-// Handler — эндпоинты фичи: POST /api/v1/auth/send-code и POST /api/v1/auth/verify-code.
+// Handler — эндпоинты фичи: POST /api/auth/send-code и POST /api/auth/verify-code.
 // Оба публичные: пользователь ещё не вошёл.
 type Handler struct {
 	codes    *Repository
@@ -65,7 +65,7 @@ func (h *Handler) Register(api *router.Group) {
 	api.Public("POST", "/auth/verify-code", h.verifyCode)
 }
 
-// sendCodeRequest, sendCodeResponse — запрос и ответ POST /api/v1/auth/send-code.
+// sendCodeRequest, sendCodeResponse — запрос и ответ POST /api/auth/send-code.
 type (
 	sendCodeRequest struct {
 		Email string `json:"email"`
@@ -171,7 +171,7 @@ func (h *Handler) deliverCode(r *http.Request, email string) error {
 	return nil
 }
 
-// verifyRequest — тело POST /api/v1/auth/verify-code.
+// verifyRequest — тело POST /api/auth/verify-code.
 type verifyRequest struct {
 	Email string `json:"email"`
 	Code  string `json:"code"`

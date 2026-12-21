@@ -11,8 +11,8 @@ import (
 	"github.com/mxbillx/audio-approve/services/auth/internal/user"
 )
 
-// Handler — эндпоинты фичи: POST /api/v1/auth/refresh (публичный — access-токен
-// к этому моменту мог истечь) и POST /api/v1/auth/logout (защищён access-токеном).
+// Handler — эндпоинты фичи: POST /api/auth/refresh (публичный — access-токен
+// к этому моменту мог истечь) и POST /api/auth/logout (защищён access-токеном).
 type Handler struct {
 	sessions *Service
 	users    *user.Repository

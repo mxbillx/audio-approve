@@ -15,8 +15,8 @@ import (
 	"github.com/mxbillx/audio-approve/services/rooms/internal/subscription"
 )
 
-// Handler — эндпоинты владельца комнаты: POST/GET /api/v1/rooms,
-// GET/PATCH/DELETE /api/v1/rooms/{room_id}. Все защищены access-токеном.
+// Handler — эндпоинты владельца комнаты: POST/GET /api/rooms,
+// GET/PATCH/DELETE /api/rooms/{room_id}. Все защищены access-токеном.
 type Handler struct {
 	rooms    *Repository
 	versions *VersionRepository
@@ -37,7 +37,7 @@ func (h *Handler) Register(api *router.Group) {
 	api.HandleFunc("DELETE", "/rooms/{room_id}", h.delete)
 }
 
-// createRequest — тело POST /api/v1/rooms.
+// createRequest — тело POST /api/rooms.
 type createRequest struct {
 	Title      string     `json:"title"`
 	AccessMode AccessMode `json:"access_mode"` // по умолчанию public
@@ -146,7 +146,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, responses)
 }
 
-// detailResponse — тело ответа GET /api/v1/rooms/{room_id}: комната со всеми
+// detailResponse — тело ответа GET /api/rooms/{room_id}: комната со всеми
 // её версиями, замороженные включительно.
 type detailResponse struct {
 	Response
@@ -172,7 +172,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, detailResponse{Response: NewResponse(rm), Versions: NewVersionResponses(versions)})
 }
 
-// updateRequest — тело PATCH /api/v1/rooms/{room_id}: менять можно любое
+// updateRequest — тело PATCH /api/rooms/{room_id}: менять можно любое
 // подмножество полей.
 type updateRequest struct {
 	Title      *string     `json:"title"`

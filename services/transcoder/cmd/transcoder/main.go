@@ -15,7 +15,9 @@ import (
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_security"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/core/config"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/core/workers"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/ffmpeg_worker"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/lufs_checker"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/peak_generator"
 )
 
 // shutdownTimeout — потолок на завершение HTTP при SIGTERM. Кроме healthz
@@ -50,10 +52,18 @@ func run() error {
 	}
 	defer pub.Close()
 
+	// Громкость, пики и нарезка считаются одним прогоном ffmpeg на трек:
+	// исходник декодируется один раз, а не по разу на каждое измерение.
+	cutter, err := audio_cutter.NewCutter()
+	if err != nil {
+		return fmt.Errorf("init audio cutter: %w", err)
+	}
+	ffmpeg := ffmpeg_worker.New(lufs_checker.NewChecker(), peak_generator.NewGenerator(), cutter)
+
 	// Пул читает задачи rooms из NATS (нарезка исходника, удаление файлов):
 	// загрузки в сервис больше не приходят, исходник воркер берёт из S3.
 	// При остановке пул дожидается уже взятых задач.
-	pool, err := workers.New(cfg.Workers, pub, audio_security.NewValidator(), lufs_checker.NewChecker(), audio_cutter.NewCutter(), s3Client)
+	pool, err := workers.New(cfg.Workers, pub, audio_security.NewValidator(), ffmpeg, s3Client)
 	if err != nil {
 		return fmt.Errorf("create worker pool: %w", err)
 	}

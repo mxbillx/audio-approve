@@ -1,5 +1,5 @@
 // Package subscription — фича подписки и лимитов: таблица
-// rooms.user_subscriptions, эндпоинт GET /api/v1/subscriptions/me и обработка
+// rooms.user_subscriptions, эндпоинт GET /api/subscriptions/me и обработка
 // события о смене тарифа (заморозка и разморозка комнат и версий). Репозиторий
 // здесь же используют room (лимиты при создании комнат и загрузке аудио).
 package subscription

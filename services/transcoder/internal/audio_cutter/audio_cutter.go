@@ -26,12 +26,19 @@ const (
 	// segmentPattern — шаблон имён медиа-сегментов ffmpeg.
 	segmentPattern = "seg_%03d.m4s"
 
-	// cutTimeout — жёсткий потолок на один запуск ffmpeg (меньше jobTimeout
-	// пула, чтобы при таймауте оставался запас и причины обрыва были ясны).
+	// cutTimeout — жёсткий потолок на отдельный прогон ffmpeg (Cut). В общем
+	// прогоне ffmpeg_worker нарезка идёт под его потолком — нарезка должна
+	// укладываться в свой с запасом, иначе причина обрыва неясна.
 	cutTimeout = 2 * time.Minute
 
 	// tmpRoot — корень временных рабочих каталогов.
 	tmpRoot = "/tmp/hls"
+
+	// EncoderFDK — быстрый AAC-энкодер libfdk-aac. Есть только в сборках
+	// с ним: образ transcoder собирает ffmpeg сам, в apk его нет.
+	EncoderFDK = "libfdk_aac"
+	// EncoderNative — нативный энкодер ffmpeg: медленнее, зато есть всегда.
+	EncoderNative = "aac"
 )
 
 // ContentType — готовые MIME-типы для выгрузки в S3.
@@ -56,7 +63,7 @@ type OutputFile struct {
 }
 
 // CutResult — результат нарезки. WorkDir вызывающий удаляет сам
-// (os.RemoveAll) после выгрузки всех Files в S3.
+// (Cleanup) после выгрузки всех Files в S3.
 type CutResult struct {
 	// WorkDir — временная папка с результатами.
 	WorkDir string
@@ -105,30 +112,66 @@ func CleanupStale(maxAge time.Duration) {
 }
 
 // Cutter нарезает аудио через ffmpeg. Создаётся один раз на сервис.
-type Cutter struct{}
+type Cutter struct {
+	// encoder — AAC-энкодер нарезки.
+	encoder string
+}
 
-// NewCutter возвращает Cutter.
-func NewCutter() *Cutter { return &Cutter{} }
+// NewCutter создаёт Cutter и выбирает энкодер по возможностям ffmpeg:
+// libfdk_aac, если он собран, иначе нативный aac.
+func NewCutter() (*Cutter, error) {
+	encoder := EncoderNative
+	ok, err := hasEncoder(EncoderFDK)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		encoder = EncoderFDK
+	}
+	log.Printf("audio cutter: aac encoder %s", encoder)
+	return &Cutter{encoder: encoder}, nil
+}
 
-// Cut нарезает src в /tmp/hls/<uuid>/ и возвращает список файлов.
-// При любой ошибке (ffmpeg, сканирование, пустые артефакты) workDir
-// удаляется перед возвратом ошибки.
+// hasEncoder сообщает, собран ли энкодер name в ffmpeg.
+func hasEncoder(name string) (bool, error) {
+	out, err := exec.Command("ffmpeg", "-hide_banner", "-encoders").Output()
+	if err != nil {
+		return false, fmt.Errorf("ffmpeg -encoders: %w", err)
+	}
+	return listsEncoder(string(out), name), nil
+}
+
+// listsEncoder ищет энкодер в выводе ffmpeg -encoders: строка списка —
+// " A....D libfdk_aac  FDK-AAC (AAC) [...]", имя — второе поле.
+func listsEncoder(out, name string) bool {
+	for line := range strings.SplitSeq(out, "\n") {
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[1] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Encoder — какой AAC-энкодер выбрал NewCutter.
+func (c *Cutter) Encoder() string { return c.encoder }
+
+// Cut нарезает src в /tmp/hls/<uuid>/ отдельным прогоном ffmpeg — когда
+// нужна только нарезка. Вместе с громкостью и пиками её делает один общий
+// прогон (см. ffmpeg_worker). При любой ошибке (ffmpeg, сканирование, пустые
+// артефакты) workDir удаляется перед возвратом ошибки.
 func (c *Cutter) Cut(ctx context.Context, src string) (*CutResult, error) {
 	if src == "" {
 		return nil, errors.New("audio source is empty")
 	}
-
-	workDir := filepath.Join(tmpRoot, uuid.NewString())
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create work dir: %w", err)
+	workDir, err := c.NewWorkDir()
+	if err != nil {
+		return nil, err
 	}
-
 	if err := c.runFFmpeg(ctx, src, workDir); err != nil {
 		os.RemoveAll(workDir)
 		return nil, err
 	}
-
-	res, err := collect(workDir)
+	res, err := c.Collect(workDir)
 	if err != nil {
 		os.RemoveAll(workDir)
 		return nil, err
@@ -136,20 +179,23 @@ func (c *Cutter) Cut(ctx context.Context, src string) (*CutResult, error) {
 	return res, nil
 }
 
-// runFFmpeg запускает нарезку: аудио в AAC 256k/48kHz/stereo, HLS fMP4 VOD,
-// сегменты по 6 секунд. -vn отбрасывает вшитую обложку (attached_pic),
-// без неё ffmpeg падает на fMP4-сегментах.
-func (c *Cutter) runFFmpeg(ctx context.Context, src, workDir string) error {
-	ctx, cancel := context.WithTimeout(ctx, cutTimeout)
-	defer cancel()
+// NewWorkDir создаёт каталог под нарезку. Удаляет его владелец результата —
+// CutResult.Cleanup после выгрузки в S3.
+func (c *Cutter) NewWorkDir() (string, error) {
+	workDir := filepath.Join(tmpRoot, uuid.NewString())
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		return "", fmt.Errorf("create work dir: %w", err)
+	}
+	return workDir, nil
+}
 
-	args := []string{
-		"-y",
-		"-i", src,
-		"-vn",
+// OutputArgs — чем и куда кодируется звук ветки нарезки: AAC 320k/48kHz/
+// stereo в HLS fMP4 VOD, сегменты по 6 секунд, файлы в workDir.
+func (c *Cutter) OutputArgs(workDir string) []string {
+	return []string{
 		// Один поток на воркер: два воркера не должны драться за CPU.
 		"-threads", "1",
-		"-c:a", "aac",
+		"-c:a", c.encoder,
 		"-b:a", "320k",
 		"-ar", "48000",
 		"-ac", "2",
@@ -161,16 +207,25 @@ func (c *Cutter) runFFmpeg(ctx context.Context, src, workDir string) error {
 		"-hls_segment_filename", filepath.Join(workDir, segmentPattern),
 		filepath.Join(workDir, ManifestName),
 	}
+}
 
+// runFFmpeg — нарезка отдельным прогоном: исходник уходит в энкодер как есть,
+// ffmpeg сам приводит его к формату энкодера. -vn отбрасывает вшитую обложку
+// (attached_pic), без неё ffmpeg падает на fMP4-сегментах.
+func (c *Cutter) runFFmpeg(ctx context.Context, src, workDir string) error {
+	ctx, cancel := context.WithTimeout(ctx, cutTimeout)
+	defer cancel()
+
+	args := append([]string{"-y", "-i", src, "-vn"}, c.OutputArgs(workDir)...)
 	if out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("ffmpeg cut failed: %w: %s", err, tail(string(out)))
 	}
 	return nil
 }
 
-// collect сканирует workDir, собирает Files и проверяет обязательные
+// Collect сканирует workDir, собирает Files и проверяет обязательные
 // артефакты: index.m3u8, init.mp4 и хотя бы один непустой .m4s.
-func collect(workDir string) (*CutResult, error) {
+func (c *Cutter) Collect(workDir string) (*CutResult, error) {
 	entries, err := os.ReadDir(workDir)
 	if err != nil {
 		return nil, fmt.Errorf("read work dir: %w", err)

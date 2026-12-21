@@ -74,3 +74,10 @@ tasks:
     desc: 'Стресс-тест стека (пример: ENV=dev MAIL_DRIVER=console task up, затем ENV=dev task stress -- --users 2 --pro 1)'
     cmds:
       - 'sops exec-env {{.ENV_FILE}} "go run ./scripts/stress {{.CLI_ARGS}}"'
+
+  transcoder_test:
+    desc: Тесты transcoder на настоящем ffmpeg с libfdk_aac (как в образе сервиса); без него на хосте они пропускаются
+    cmds:
+      - docker build -q -f services/transcoder/Dockerfile --target ffmpeg -t audio-approve-ffmpeg:local .
+      - docker build -q -f services/transcoder/Dockerfile.tests -t audio-approve-transcoder-test:local .
+      - docker run --rm -v .:/src -w /src -v audio-approve-gomod:/go/pkg/mod -v audio-approve-gocache:/root/.cache/go-build audio-approve-transcoder-test:local go test ./services/transcoder/...

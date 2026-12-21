@@ -57,7 +57,7 @@ func (h *VersionHandler) Register(api *router.Group) {
 	api.Optional("GET", "/versions/{version_id}/download", h.download)
 }
 
-// uploadURLRequest — тело POST /api/v1/rooms/{room_id}/versions/upload-url.
+// uploadURLRequest — тело POST /api/rooms/{room_id}/versions/upload-url.
 type uploadURLRequest struct {
 	// FileName — имя файла клиента: из него берутся расширение ключа в S3 и,
 	// если display_name не задан, имя версии.
@@ -311,7 +311,7 @@ func (h *VersionHandler) confirmError(w http.ResponseWriter, r *http.Request, er
 	httputil.Error(w, status, code)
 }
 
-// versionUpdateRequest — тело PATCH /api/v1/rooms/{room_id}/versions/{version_id}.
+// versionUpdateRequest — тело PATCH /api/rooms/{room_id}/versions/{version_id}.
 type versionUpdateRequest struct {
 	DisplayName *string `json:"display_name"`
 	SlotLabel   *string `json:"slot_label"` // новый слот ("B"); если занят, версии меняются местами

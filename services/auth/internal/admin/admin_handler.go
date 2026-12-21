@@ -12,7 +12,7 @@ import (
 	"github.com/mxbillx/audio-approve/services/auth/internal/user"
 )
 
-// Handler — эндпоинты фичи: POST /api/v1/admin/block-user (только роль admin).
+// Handler — эндпоинты фичи: POST /api/auth/admin/block-user (только роль admin).
 type Handler struct {
 	users *Repository
 }
@@ -21,9 +21,10 @@ func NewHandler(users *Repository) *Handler {
 	return &Handler{users: users}
 }
 
-// Register добавляет маршруты фичи в группу API.
+// Register добавляет маршруты фичи в группу API. Маршрут лежит под /auth:
+// nginx выбирает сервис по префиксу пути, а admin — роль, а не сервис.
 func (h *Handler) Register(api *router.Group) {
-	api.AdminOnly("POST", "/admin/block-user", h.blockUser)
+	api.AdminOnly("POST", "/auth/admin/block-user", h.blockUser)
 }
 
 // blockRequest — кого блокировать: ровно одно из полей.

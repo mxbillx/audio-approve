@@ -61,10 +61,10 @@ type accessTokenBody struct {
 // cookieName — HttpOnly-cookie с refresh-токеном.
 const cookieName = "refresh_token"
 
-// cookiePath — Path refresh-cookie. Должен накрывать адреса refresh и logout
-// (группа /api/v1 в main + маршруты фичи session) и не больше: с остальными
-// запросами к API токен не уходит.
-const cookiePath = "/api/v1/auth"
+// cookiePath — Path refresh-cookie: префикс группы из main (/api) плюс /auth,
+// адреса refresh и logout (маршруты фичи session). Cookie уходит только на
+// маршруты под /api/auth — это сервис auth; на rooms она не отправляется.
+const cookiePath = "/api/auth"
 
 // refreshCookie — cookie на срок жизни refresh-токена. Secure — только по HTTPS,
 // SameSite=Lax — не уходит с запросами чужих сайтов (защита от CSRF).

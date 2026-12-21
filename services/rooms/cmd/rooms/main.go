@@ -158,7 +158,7 @@ func newDeps(cfg roomsconfig.Config, pool *pgxpool.Pool, rdb *redis.Client, s3 *
 	}
 }
 
-// handler собирает роутер сервиса: /healthz и группа API /api/v1, в которой
+// handler собирает роутер сервиса: /healthz и группа API /api, в которой
 // фичи регистрируют свои маршруты.
 func (d *deps) handler() http.Handler {
 	mux := http.NewServeMux()
@@ -175,7 +175,7 @@ func (d *deps) handler() http.Handler {
 	// каждого гостя проверяет сам хендлер (room.Access). Проверка подписи
 	// локальная, общим ключом JWT_TOKEN, без обращения к БД. Плеер ходит за
 	// плейлистом и каждым сегментом в сервис.
-	api := router.New(mux, "/api/v1", middleware.NewAuth(d.jwtSecret))
+	api := router.New(mux, "/api", middleware.NewAuth(d.jwtSecret))
 	room.NewHandler(d.rooms, d.versions, d.subs, d.pub).Register(api)
 	room.NewVersionHandler(d.rooms, d.versions, d.subs, d.access, d.s3, d.transcodeSecret, d.pub).Register(api)
 	comment.NewHandler(d.rooms, d.versions, d.access, d.comments, d.limiter).Register(api)

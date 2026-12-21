@@ -90,7 +90,7 @@ func run() error {
 	return srv.Shutdown(shutdownCtx)
 }
 
-// newHandler собирает роутер сервиса: /healthz и группа API /api/v1, в которой
+// newHandler собирает роутер сервиса: /healthz и группа API /api, в которой
 // фичи регистрируют свои маршруты.
 func newHandler(cfg authconfig.Config, pool *pgxpool.Pool, rdb *redis.Client, mailer mail.Sender) http.Handler {
 	mux := http.NewServeMux()
@@ -103,11 +103,11 @@ func newHandler(cfg authconfig.Config, pool *pgxpool.Pool, rdb *redis.Client, ma
 	users := user.NewRepository(pool)
 	sessions := session.NewService(session.NewRepository(rdb), cfg.JWTToken)
 
-	// Все маршруты сервиса, кроме /healthz, лежат в группе /api/v1. Право
+	// Все маршруты сервиса, кроме /healthz, лежат в группе /api. Право
 	// доступа фича задаёт сама при регистрации: HandleFunc требует валидный
 	// access-токен (по умолчанию), Public и Optional — нет. Проверка подписи
 	// локальная, общим ключом JWT_TOKEN, без обращения к БД.
-	api := router.New(mux, "/api/v1", middleware.NewAuth(cfg.JWTToken))
+	api := router.New(mux, "/api", middleware.NewAuth(cfg.JWTToken))
 
 	user.NewHandler(users).Register(api)
 	// Хеш одноразовых кодов — HMAC тем же общим ключом JWT_TOKEN: по дампу

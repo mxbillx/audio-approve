@@ -1,5 +1,5 @@
-// Package login — фича входа по одноразовому коду: POST /api/v1/auth/send-code и
-// POST /api/v1/auth/verify-code. Коды и кулдаун отправки живут в Redis — данные
+// Package login — фича входа по одноразовому коду: POST /api/auth/send-code и
+// POST /api/auth/verify-code. Коды и кулдаун отправки живут в Redis — данные
 // временные, перезаписываются с каждым письмом и уходят сами по TTL.
 package login
 

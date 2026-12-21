@@ -2,8 +2,8 @@
 // Очередь задач живёт в NATS JetStream (стрим AUDIO_JOBS): задачи переживают
 // рестарт NATS, свободный воркер берёт следующую pull-запросом. Задачи
 // ставит rooms: нарезка загруженного исходника и удаление файлов версий.
-// Нарезка — это скачивание исходника из S3 -> проверка -> lufs -> нарезка ->
-// выгрузка в S3 -> события в NATS.
+// Нарезка — это скачивание исходника из S3 -> проверка -> один прогон ffmpeg
+// (громкость, пики, нарезка) -> выгрузка в S3 -> события в NATS.
 package workers
 
 import (
@@ -23,8 +23,7 @@ import (
 	pkgstorage "github.com/mxbillx/audio-approve/pkg/storage"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_cutter"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_security"
-	"github.com/mxbillx/audio-approve/services/transcoder/internal/lufs_checker"
-	"github.com/mxbillx/audio-approve/services/transcoder/internal/peak_generator"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/ffmpeg_worker"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/storage"
 )
 
@@ -64,6 +63,22 @@ type maxDeliveriesAdvisory struct {
 	StreamSeq uint64 `json:"stream_seq"`
 }
 
+// ffmpegFailures — как отвечает каждый участок общего прогона ffmpeg: имя
+// шага для лога и код audio.failed. Сам прогон падает почти всегда на
+// кодировании и записи HLS — измерения лишь пропускают звук через фильтры.
+var ffmpegFailures = map[ffmpeg_worker.Stage]stepFailure{
+	ffmpeg_worker.StageFFmpeg: {"ffmpeg", audio.CodeCutFailed},
+	ffmpeg_worker.StageLUFS:   {"lufs check", audio.CodeLufsCheckFailed},
+	ffmpeg_worker.StagePeaks:  {"peaks generation", audio.CodePeaksFailed},
+	ffmpeg_worker.StageCut:    {"cut", audio.CodeCutFailed},
+}
+
+// stepFailure — как отвечает шаг конвейера: имя для лога и код audio.failed.
+type stepFailure struct {
+	step string
+	code audio.ErrorCode
+}
+
 // Pool — пул из N воркеров поверх JetStream-очереди. Stop прекращает
 // приём задач, в пределах drainTimeout дожидается завершения уже взятых,
 // а зависшие отменяет и возвращает в очередь через Nak.
@@ -81,14 +96,13 @@ type Pool struct {
 
 	pub       *nats.Publisher
 	validator *audio_security.Validator
-	lufs      *lufs_checker.Checker
-	cutter    *audio_cutter.Cutter
+	ffmpeg    *ffmpeg_worker.Worker
 	store     *pkgstorage.Client
 }
 
 // New создаёт JetStream-стрим очереди и durable-консьюмер, дочитывает
 // пропущенные advisory об исчерпании MaxDeliver и запускает n воркеров.
-func New(n int, pub *nats.Publisher, v *audio_security.Validator, l *lufs_checker.Checker, c *audio_cutter.Cutter, s *pkgstorage.Client) (*Pool, error) {
+func New(n int, pub *nats.Publisher, v *audio_security.Validator, fw *ffmpeg_worker.Worker, s *pkgstorage.Client) (*Pool, error) {
 	// Остатки временных каталогов от предыдущих запусков — мусор: под каждую
 	// задачу воркер создаёт свой каталог, старые никто не дочитает.
 	// Best-effort: сбой очистки сервис не останавливает.
@@ -130,8 +144,7 @@ func New(n int, pub *nats.Publisher, v *audio_security.Validator, l *lufs_checke
 		stopCh:    make(chan struct{}),
 		pub:       pub,
 		validator: v,
-		lufs:      l,
-		cutter:    c,
+		ffmpeg:    fw,
 		store:     s,
 	}
 
@@ -429,8 +442,9 @@ func (p *Pool) term(n int, msg jetstream.Msg) {
 }
 
 // process — конвейер одного аудио: скачивание исходника из S3 -> проверка ->
-// lufs -> пики -> нарезка -> выгрузка в S3 -> события в NATS. Любой шаг упал —
-// audio.failed с кодом шага, временные каталоги в любом случае удаляются.
+// один прогон ffmpeg (громкость, пики, нарезка) -> выгрузка в S3 -> события
+// в NATS. Любой шаг упал — audio.failed с кодом шага, временные каталоги в
+// любом случае удаляются.
 // Возвращает true, если обработка прервана остановкой пула (тогда audio.failed
 // не шлём).
 func (p *Pool) process(n int, job audio.TranscodeJob) (interrupted bool) {
@@ -446,7 +460,7 @@ func (p *Pool) process(n int, job audio.TranscodeJob) (interrupted bool) {
 				p.fail(job, audio.CodeInternalPanic, "unexpected panic during processing")
 			}
 		}
-		// CleanupDir выполняется последним (LIFO): сначала чистит cutter
+		// CleanupDir выполняется последним (LIFO): сначала нарезка убирает
 		// свои сегменты, потом общий временный каталог.
 		audio_security.CleanupDir(src)
 	}()
@@ -467,6 +481,7 @@ func (p *Pool) process(n int, job audio.TranscodeJob) (interrupted bool) {
 	if src, err = audio_security.TempFile(); err != nil {
 		return p.failStep(n, job, "source download", audio.CodeSourceDownloadFailed, fmt.Errorf("create temp file: %w", err))
 	}
+	stageStart := time.Now()
 	if err = storage.DownloadOriginal(ctx, p.store, job.S3OriginalKey, src); err != nil {
 		code := audio.CodeSourceDownloadFailed
 		if errors.Is(err, storage.ErrNotFound) {
@@ -474,6 +489,8 @@ func (p *Pool) process(n int, job audio.TranscodeJob) (interrupted bool) {
 		}
 		return p.failStep(n, job, "source download", code, err)
 	}
+	// Сколько стоял какой этап: по ним видно, где время — в сети или в ffmpeg.
+	timing := fmt.Sprintf("download=%.1fs", time.Since(stageStart).Seconds())
 
 	// Файл в хранилище положил клиент по presigned URL — верим только проверке.
 	meta, vErr := p.validator.Inspect(ctx, src, job.MaxUploadBytes, job.MaxDurationSec)
@@ -487,35 +504,32 @@ func (p *Pool) process(n int, job audio.TranscodeJob) (interrupted bool) {
 		return p.failStep(n, job, "source inspect", audio.CodeInvalidSource, vErr)
 	}
 
-	lufs, err := p.lufs.Check(ctx, src)
+	stageStart = time.Now()
+	measured, err := p.ffmpeg.Process(ctx, src, meta.DurationSec)
 	if err != nil {
-		return p.failStep(n, job, "lufs check", audio.CodeLufsCheckFailed, err)
+		var stageErr *ffmpeg_worker.Error
+		if !errors.As(err, &stageErr) {
+			return p.failStep(n, job, "cut", audio.CodeCutFailed, err)
+		}
+		failure := ffmpegFailures[stageErr.Stage]
+		return p.failStep(n, job, failure.step, failure.code, err)
 	}
+	defer measured.Cut.Cleanup()
+	timing += fmt.Sprintf(" ffmpeg=%.1fs", time.Since(stageStart).Seconds())
 
-	// Пики считаем по исходному файлу до нарезки: длительность уже известна
-	// из ffprobe, а нарезка меняет только расположение сегментов.
-	peaks, err := peak_generator.GeneratePeaks(ctx, src, meta.DurationSec, peak_generator.Buckets)
-	if err != nil {
-		return p.failStep(n, job, "peaks generation", audio.CodePeaksFailed, err)
-	}
-
-	cut, err := p.cutter.Cut(ctx, src)
-	if err != nil {
-		return p.failStep(n, job, "cut", audio.CodeCutFailed, err)
-	}
-	defer cut.Cleanup()
-
-	res, err := storage.UploadHLS(ctx, p.store, job.S3StreamPrefix, cut)
+	stageStart = time.Now()
+	res, err := storage.UploadHLS(ctx, p.store, job.S3StreamPrefix, measured.Cut)
 	if err != nil {
 		return p.failStep(n, job, "s3 upload", audio.CodeS3UploadFailed, err)
 	}
+	timing += fmt.Sprintf(" upload=%.1fs", time.Since(stageStart).Seconds())
 
 	audio.Ready(
 		p.pub, job.RoomID, job.AudioID, job.UserID,
-		res.ManifestKey, meta.DurationSec, lufs, peaks,
+		res.ManifestKey, meta.DurationSec, measured.LUFS, measured.Peaks,
 	)
-	log.Printf("worker-%d: audio %s audio.ready published prefix=%s files=%d segments=%d bytes=%d lufs=%.1f",
-		n, job.AudioID, res.Prefix, res.UploadedFiles, cut.SegmentCount, res.TotalBytes, lufs)
+	log.Printf("worker-%d: audio %s audio.ready published prefix=%s files=%d segments=%d bytes=%d lufs=%.1f %s",
+		n, job.AudioID, res.Prefix, res.UploadedFiles, measured.Cut.SegmentCount, res.TotalBytes, measured.LUFS, timing)
 	return false
 }
 
