@@ -1,5 +1,5 @@
 // Package storage — работа transcoder с хранилищем: исходники загрузок
-// (original.go), выгрузка нарезки в HLS (upload.go) и удаление файлов версий
+// (original.go), выгрузка нарезки и волны (upload.go) и удаление файлов версий
 // (remove.go). Общий клиент, подключение и бакет — в pkg/storage; другие
 // сервисы (например, rooms с presigned URL) работают поверх того же клиента.
 package storage

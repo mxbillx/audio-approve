@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+/* Палитра. Меняется здесь — перекрашивается вся страница. */
+@theme {
+  /* Студийный минимализм: графит, панели и один спокойный цинковый акцент. */
+  --color-bg: #F8F9FA;
+  --color-panel: #14171d;
+  --color-panel-2: #191d24;
+  --color-line: #1f242d;
+  --color-ink: #eceef2;
+  --color-muted: #9aa0ac;
+  --color-faint: #6d7380;
+  --color-accent: #a1a1aa;
+  --color-accent-2: #d4d4d8;
+  --color-ok: #4ade80;
+  /* Деки сравнения: A — синий, B — зелёный. */
+  --color-deck-a: #5aa9ff;
+  --color-deck-b: #45d08c;
+}
+
+html,
+body {
+  overscroll-behavior-y: none;
+  overscroll-behavior-x: none;
+}
+
+/* Шрифты — inline: их переменные объявляет next/font на <html>, поэтому берём значение, а не ссылку. */
+@theme inline {
+  --font-display: var(--font-manrope);
+  --font-sans: var(--font-manrope);
+  --font-mono: var(--font-inter);
+}
+
+html {
+  scroll-behavior: smooth;
+  /* Родные списки и переключатели — тёмными, под тему. */
+  color-scheme: dark;
+  /* Строгий запрет горизонтального скролла: скрытые тултипы и прочие
+     absolutes у правого края не должны раздвигать страницу. */
+  overflow-x: clip;
+}
+
+body {
+  overflow-x: clip;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Якорь останавливается под навигацией, а не под ней. */
+[id] {
+  scroll-margin-top: 88px;
+}
+
+::selection {
+  background: var(--color-accent);
+  color: #0b0d10;
+}
+
+/* Минимальная зона нажатия 44×44: прозрачная область вокруг визуального
+   размера кнопки (для тапов на мобильных), внешний вид не меняется. */
+.hit-44 {
+  position: relative;
+}
+
+.hit-44::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
+
+/* Перелистывание карточки версии в стопке: лёгкий выезд снизу. */
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.card-in {
+  animation: card-in 300ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .card-in {
+    animation: none;
+  }
+}

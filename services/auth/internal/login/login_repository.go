@@ -24,15 +24,28 @@ const (
 	CodeTTL = 5 * time.Minute
 	// CooldownTTL — пауза между письмами на один адрес.
 	CooldownTTL = 60 * time.Second
-	// maxAttempts — сколько раз можно ошибиться, прежде чем код сгорит.
-	maxAttempts = 3
+	// maxAttempts — сколько раз можно ошибиться, прежде чем код сгорает.
+	maxAttempts = 5
 )
 
-// consumeScript атомарно проверяет код и списывает попытку. Возвращает 1,
-// если код верен (запись удаляется — код одноразовый), иначе 0.
+// ConsumeResult — итог проверки кода.
+type ConsumeResult int
+
+const (
+	// ConsumeOK — код верен, запись удалена (код одноразовый).
+	ConsumeOK ConsumeResult = 1
+	// ConsumeWrong — код неверен, попытки остались.
+	ConsumeWrong ConsumeResult = 0
+	// ConsumeExhausted — код неверен и попытки кончились: запись удалена,
+	// этим ответом коду и сообщается, что он больше недействителен.
+	ConsumeExhausted ConsumeResult = 2
+)
+
+// consumeScript атомарно проверяет код и списывает попытку. Возвращает
+// ConsumeOK, ConsumeWrong или ConsumeExhausted.
 //
 // Один скрипт вместо GET + SET исключает гонку: при штурме кода параллельными
-// запросами каждый увидел бы attempts = 0 и лимит в 3 попытки не работал бы.
+// запросами каждый увидел бы attempts = 0 и лимит в 5 попыток не работал бы.
 // KEEPTTL сохраняет исходный срок записи при перезаписи счётчика.
 var consumeScript = redis.NewScript(`
 local raw = redis.call('GET', KEYS[1])
@@ -47,7 +60,7 @@ end
 code.attempts = code.attempts + 1
 if code.attempts >= tonumber(ARGV[2]) then
 	redis.call('DEL', KEYS[1])
-	return 0
+	return 2
 end
 redis.call('SET', KEYS[1], cjson.encode(code), 'KEEPTTL')
 return 0
@@ -82,6 +95,21 @@ func (r *Repository) StartCooldown(ctx context.Context, email string) (bool, err
 	return ok, nil
 }
 
+// PeekCooldown смотрит, идёт ли ещё пауза между письмами, не создавая её:
+// сколько секунд осталось, 0 — паузы нет. Проверка стоит до списания
+// лимитов, чтобы отвергнутый ею повторный клик не сжигал окно
+// «писем за окно» — кулдаун не отправка.
+func (r *Repository) PeekCooldown(ctx context.Context, email string) (time.Duration, error) {
+	ttl, err := r.rdb.TTL(ctx, cooldownKeyPrefix+email).Result()
+	if err != nil {
+		return 0, fmt.Errorf("redis ttl cooldown %s: %w", email, err)
+	}
+	if ttl <= 0 { // ключа нет (-2) или без срока (-1)
+		return 0, nil
+	}
+	return ttl, nil
+}
+
 // SaveCode сохраняет хеш нового кода с обнулённым счётчиком попыток:
 // новое письмо делает предыдущий код недействительным.
 func (r *Repository) SaveCode(ctx context.Context, email, code string) error {
@@ -95,14 +123,15 @@ func (r *Repository) SaveCode(ctx context.Context, email, code string) error {
 	return nil
 }
 
-// ConsumeCode атомарно проверяет код и списывает попытку: true — код верен
-// и удалён. false — код неверен, попытки исчерпаны или кода не было.
-func (r *Repository) ConsumeCode(ctx context.Context, email, code string) (bool, error) {
+// ConsumeCode атомарно проверяет код и списывает попытку: ConsumeOK — код
+// верен и удалён; ConsumeWrong — неверен, попытки остались (или кода не было);
+// ConsumeExhausted — неверен, попытки исчерпаны, код аннулирован.
+func (r *Repository) ConsumeCode(ctx context.Context, email, code string) (ConsumeResult, error) {
 	n, err := consumeScript.Run(ctx, r.rdb, []string{codeKeyPrefix + email}, r.hash(code), maxAttempts).Int()
 	if err != nil {
-		return false, fmt.Errorf("redis consume code %s: %w", email, err)
+		return ConsumeWrong, fmt.Errorf("redis consume code %s: %w", email, err)
 	}
-	return n == 1, nil
+	return ConsumeResult(n), nil
 }
 
 // Reset удаляет код и кулдаун — когда письмо не смогло уйти и клиенту

@@ -103,13 +103,10 @@ func Processing(pub *nats.Publisher, roomID, audioID, userID string) {
 	})
 }
 
-// Ready — аудио обработан и доступен в S3. peaks — массив пиков
-// (пустой слайс, если пики не считались).
-func Ready(pub *nats.Publisher, roomID, audioID, userID, manifestKey string, durationSec, lufs float64, peaks []float32) {
-	if peaks == nil {
-		peaks = []float32{}
-	}
-	ready := AudioReady{
+// Ready — аудио обработан и доступен в S3: нарезка по ключу manifestKey и
+// волна трёх уровней (l0.bin, l1.bin, l2.bin) под тем же префиксом.
+func Ready(pub *nats.Publisher, roomID, audioID, userID, manifestKey string, durationSec, lufs float64) {
+	pub.Publish(AudioReady{
 		Event:       EventAudioReady,
 		RoomID:      roomID,
 		AudioID:     audioID,
@@ -117,16 +114,8 @@ func Ready(pub *nats.Publisher, roomID, audioID, userID, manifestKey string, dur
 		ManifestKey: manifestKey,
 		DurationSec: durationSec,
 		Lufs:        lufs,
-		Peaks:       []float64{}, // заполнится ниже, если peaks передан
 		Timestamp:   time.Now().UTC(),
-	}
-	if len(peaks) > 0 {
-		ready.Peaks = make([]float64, len(peaks))
-		for i, p := range peaks {
-			ready.Peaks[i] = float64(p)
-		}
-	}
-	pub.Publish(ready)
+	})
 }
 
 // Failed — обработка аудио не удалась. errorCode называет этап, на котором

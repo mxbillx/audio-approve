@@ -156,7 +156,7 @@ func listsEncoder(out, name string) bool {
 func (c *Cutter) Encoder() string { return c.encoder }
 
 // Cut нарезает src в /tmp/hls/<uuid>/ отдельным прогоном ffmpeg — когда
-// нужна только нарезка. Вместе с громкостью и пиками её делает один общий
+// нужна только нарезка. Вместе с громкостью и волной её делает один общий
 // прогон (см. ffmpeg_worker). При любой ошибке (ffmpeg, сканирование, пустые
 // артефакты) workDir удаляется перед возвратом ошибки.
 func (c *Cutter) Cut(ctx context.Context, src string) (*CutResult, error) {

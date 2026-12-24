@@ -30,7 +30,6 @@ type AudioReady struct {
 	ManifestKey string    `json:"manifest_key"`
 	DurationSec float64   `json:"duration_sec"`
 	Lufs        float64   `json:"lufs"`
-	Peaks       []float64 `json:"peaks"`
 	Timestamp   time.Time `json:"timestamp"`
 }
 

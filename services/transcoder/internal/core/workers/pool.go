@@ -3,7 +3,7 @@
 // рестарт NATS, свободный воркер берёт следующую pull-запросом. Задачи
 // ставит rooms: нарезка загруженного исходника и удаление файлов версий.
 // Нарезка — это скачивание исходника из S3 -> проверка -> один прогон ffmpeg
-// (громкость, пики, нарезка) -> выгрузка в S3 -> события в NATS.
+// (громкость, волна, нарезка) -> выгрузка в S3 -> события в NATS.
 package workers
 
 import (
@@ -69,7 +69,7 @@ type maxDeliveriesAdvisory struct {
 var ffmpegFailures = map[ffmpeg_worker.Stage]stepFailure{
 	ffmpeg_worker.StageFFmpeg: {"ffmpeg", audio.CodeCutFailed},
 	ffmpeg_worker.StageLUFS:   {"lufs check", audio.CodeLufsCheckFailed},
-	ffmpeg_worker.StagePeaks:  {"peaks generation", audio.CodePeaksFailed},
+	ffmpeg_worker.StagePeaks:  {"waveform generation", audio.CodePeaksFailed},
 	ffmpeg_worker.StageCut:    {"cut", audio.CodeCutFailed},
 }
 
@@ -442,7 +442,7 @@ func (p *Pool) term(n int, msg jetstream.Msg) {
 }
 
 // process — конвейер одного аудио: скачивание исходника из S3 -> проверка ->
-// один прогон ffmpeg (громкость, пики, нарезка) -> выгрузка в S3 -> события
+// один прогон ffmpeg (громкость, волна, нарезка) -> выгрузка в S3 -> события
 // в NATS. Любой шаг упал — audio.failed с кодом шага, временные каталоги в
 // любом случае удаляются.
 // Возвращает true, если обработка прервана остановкой пула (тогда audio.failed
@@ -467,7 +467,7 @@ func (p *Pool) process(n int, job audio.TranscodeJob) (interrupted bool) {
 
 	// Привязываем к baseCtx пула: во время drainTimeout задача дорабатывает
 	// штатно; при превышении drainTimeout Stop отменяет baseCtx, прерывая
-	// скачивание из S3, ffmpeg и UploadHLS, чтобы вернуть задачу в очередь
+	// скачивание из S3, ffmpeg и Upload, чтобы вернуть задачу в очередь
 	// через Nak.
 	ctx, cancel := context.WithTimeout(p.baseCtx, jobTimeout)
 	defer cancel()
@@ -505,7 +505,7 @@ func (p *Pool) process(n int, job audio.TranscodeJob) (interrupted bool) {
 	}
 
 	stageStart = time.Now()
-	measured, err := p.ffmpeg.Process(ctx, src, meta.DurationSec)
+	measured, err := p.ffmpeg.Process(ctx, src)
 	if err != nil {
 		var stageErr *ffmpeg_worker.Error
 		if !errors.As(err, &stageErr) {
@@ -518,16 +518,13 @@ func (p *Pool) process(n int, job audio.TranscodeJob) (interrupted bool) {
 	timing += fmt.Sprintf(" ffmpeg=%.1fs", time.Since(stageStart).Seconds())
 
 	stageStart = time.Now()
-	res, err := storage.UploadHLS(ctx, p.store, job.S3StreamPrefix, measured.Cut)
+	res, err := storage.Upload(ctx, p.store, job.S3StreamPrefix, measured.Cut, measured.Waveform)
 	if err != nil {
 		return p.failStep(n, job, "s3 upload", audio.CodeS3UploadFailed, err)
 	}
 	timing += fmt.Sprintf(" upload=%.1fs", time.Since(stageStart).Seconds())
 
-	audio.Ready(
-		p.pub, job.RoomID, job.AudioID, job.UserID,
-		res.ManifestKey, meta.DurationSec, measured.LUFS, measured.Peaks,
-	)
+	audio.Ready(p.pub, job.RoomID, job.AudioID, job.UserID, res.ManifestKey, meta.DurationSec, measured.LUFS)
 	log.Printf("worker-%d: audio %s audio.ready published prefix=%s files=%d segments=%d bytes=%d lufs=%.1f %s",
 		n, job.AudioID, res.Prefix, res.UploadedFiles, measured.Cut.SegmentCount, res.TotalBytes, measured.LUFS, timing)
 	return false

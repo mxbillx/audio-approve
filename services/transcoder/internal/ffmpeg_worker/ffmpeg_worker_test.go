@@ -1,6 +1,7 @@
 package ffmpeg_worker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -12,7 +13,7 @@ import (
 
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_cutter"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/lufs_checker"
-	"github.com/mxbillx/audio-approve/services/transcoder/internal/peak_generator"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/waveform_generator"
 )
 
 // Эти тесты идут против настоящего ffmpeg — как в образе сервиса. На машине
@@ -36,9 +37,12 @@ func newCutter(t *testing.T) *audio_cutter.Cutter {
 	return cutter
 }
 
+// pointSize — байт на точку волны: peak, rms, r, g, b.
+const pointSize = 5
+
 // makeSource создаёт тестовый трек: 4 секунды синуса, первая секунда
-// громкая (0.5), остальные тихие (0.2) — по пикам видно, что считалась
-// именно ветка пиков.
+// громкая (0.5), остальные тихие (0.2) — по волне видно, что считалась
+// именно ветка волны.
 func makeSource(t *testing.T) string {
 	t.Helper()
 	dst := filepath.Join(t.TempDir(), "source.wav")
@@ -91,11 +95,10 @@ func fileNames(cut *audio_cutter.CutResult) []string {
 func TestProcessMatchesSeparateRuns(t *testing.T) {
 	requireFFmpeg(t)
 	src := makeSource(t)
-	const duration = 4.0
 	ctx := context.Background()
 	cutter := newCutter(t)
 
-	res, err := New(lufs_checker.NewChecker(), peak_generator.NewGenerator(), cutter).Process(ctx, src, duration)
+	res, err := New(lufs_checker.NewChecker(), waveform_generator.NewGenerator(), cutter).Process(ctx, src)
 	if err != nil {
 		t.Fatalf("Process() error: %v", err)
 	}
@@ -109,32 +112,62 @@ func TestProcessMatchesSeparateRuns(t *testing.T) {
 		t.Errorf("LUFS = %v, separate run gives %v", res.LUFS, wantLUFS)
 	}
 
-	wantPeaks, err := peak_generator.NewGenerator().GeneratePeaks(ctx, src, duration, peak_generator.Buckets)
+	wantWave, err := waveform_generator.NewGenerator().GenerateWaveform(ctx, src)
 	if err != nil {
-		t.Fatalf("separate peaks: %v", err)
+		t.Fatalf("separate waveform: %v", err)
 	}
-	mismatches := 0
-	for i, p := range res.Peaks {
-		if i >= len(wantPeaks) || p != wantPeaks[i] {
-			mismatches++
+	for _, level := range []struct {
+		name     string
+		got, exp []byte
+	}{
+		{"L0", res.Waveform.L0, wantWave.L0},
+		{"L1", res.Waveform.L1, wantWave.L1},
+		{"L2", res.Waveform.L2, wantWave.L2},
+	} {
+		if !bytes.Equal(level.got, level.exp) {
+			t.Errorf("wave %s differs from the separate run: %d vs %d bytes", level.name, len(level.got), len(level.exp))
 		}
 	}
-	if len(res.Peaks) != len(wantPeaks) || mismatches > 0 {
-		t.Errorf("peaks differ from the separate run: %d of %d buckets mismatch", mismatches, len(wantPeaks))
+	// 4 секунды трека — 400 детальных точек, 40 средних и 8 обзорных.
+	for _, tc := range []struct {
+		name  string
+		level []byte
+		want  int
+	}{
+		{"L2", res.Waveform.L2, 400},
+		{"L1", res.Waveform.L1, 40},
+		{"L0", res.Waveform.L0, 8},
+	} {
+		if got := len(tc.level) / pointSize; got != tc.want {
+			t.Errorf("%s = %d points, want %d", tc.name, got, tc.want)
+		}
 	}
-	// Пики отражают форму трека: громкое начало, тихий хвост. При сведении
+	// Волна отражает форму трека: громкое начало, тихий хвост. При сведении
 	// стерео в моно ffmpeg берёт от канала 0.707: 0.5 даёт 0.35, 0.2 — 0.14.
+	// Точки Level 2 — по 10 мс, 255 = 0 dBFS.
 	for _, tc := range []struct {
 		name   string
-		bucket int
-		lo, hi float32
+		point  int
+		lo, hi byte
 	}{
-		{"начало", 0, 0.3, 0.42},
-		{"конец громкой секунды", 450, 0.3, 0.42},
-		{"хвост", peak_generator.Buckets - 1, 0.1, 0.2},
+		{"начало", 0, 84, 94},
+		{"конец громкой секунды", 99, 84, 94},
+		{"хвост", 399, 31, 41},
 	} {
-		if p := res.Peaks[tc.bucket]; p < tc.lo || p > tc.hi {
-			t.Errorf("peak at %s (bucket %d) = %v, want %v..%v", tc.name, tc.bucket, p, tc.lo, tc.hi)
+		if p := res.Waveform.L2[tc.point*pointSize]; p < tc.lo || p > tc.hi {
+			t.Errorf("peak at %s (point %d) = %d, want %d..%d", tc.name, tc.point, p, tc.lo, tc.hi)
+		}
+	}
+	// Тон чистый (440 Гц) — цвет точек один и тот же по всему треку.
+	// Первая обзорная точка пропущена: в неё попадает разгон фильтров.
+	first := res.Waveform.L0[pointSize+2 : 2*pointSize]
+	for p := 1; p < len(res.Waveform.L0)/pointSize; p++ {
+		color := res.Waveform.L0[p*pointSize+2 : (p+1)*pointSize]
+		for ch := range first {
+			if d := int(color[ch]) - int(first[ch]); d > 4 || d < -4 {
+				t.Errorf("L0 point %d color = %v, want within 4 of %v", p, color, first)
+				break
+			}
 		}
 	}
 
@@ -172,7 +205,7 @@ func TestProcessFailure(t *testing.T) {
 	cutter := newCutter(t)
 	before := workDirs(t, cutter)
 
-	res, err := New(lufs_checker.NewChecker(), peak_generator.NewGenerator(), cutter).Process(context.Background(), src, 4)
+	res, err := New(lufs_checker.NewChecker(), waveform_generator.NewGenerator(), cutter).Process(context.Background(), src)
 
 	if res != nil || err == nil {
 		t.Fatalf("Process() = %v, %v; want error", res, err)

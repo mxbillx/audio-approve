@@ -41,7 +41,7 @@ func (c *Checker) Filter() string { return "ebur128=framelog=verbose" }
 func (c *Checker) OutputArgs() []string { return []string{"-f", "null", "-"} }
 
 // Check возвращает интегрированную громкость src в LUFS отдельным прогоном
-// ffmpeg — когда нужен только этот показатель. Вместе с пиками и нарезкой
+// ffmpeg — когда нужен только этот показатель. Вместе с волной и нарезкой
 // громкость считает один общий прогон (см. ffmpeg_worker).
 func (c *Checker) Check(ctx context.Context, src string) (float64, error) {
 	if src == "" {

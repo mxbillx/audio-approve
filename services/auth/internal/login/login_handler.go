@@ -17,28 +17,30 @@ import (
 )
 
 // Лимиты публичных ручек входа — защита от спама и перебора. Счётчики в Redis
-// ведёт pkg/ratelimit, ключи: rl:<ручка>:<кого>.
+// ведёт pkg/ratelimit, ключи: rl:<ручка>:<кого>. Смысл для пользователя: пара
+// писем подряд, а при промахе — подожди до четверти часа, не сутки.
 const (
-	// sendCodeIPKeyPrefix — rl:send-code:ip:<ip>: писем в час с одного адреса.
-	// Один источник не может разослать коды по многим ящикам.
+	// sendCodeIPKeyPrefix — rl:send-code:ip:<ip>: писем за окно с одного
+	// адреса. Один источник не может разослать коды по многим ящикам.
 	sendCodeIPKeyPrefix = "rl:send-code:ip:"
-	sendCodeIPLimit     = 20
-	sendCodeWindow      = time.Hour
+	sendCodeIPLimit     = 5
+	sendCodeIPWindow    = 15 * time.Minute
 
-	// sendCodeEmailKeyPrefix — rl:send-code:email:<email>: писем в сутки на
-	// адрес. Кулдаун 60 с один разрешает бомбить ящик целые сутки.
+	// sendCodeEmailKeyPrefix — rl:send-code:email:<email>: писем за окно на
+	// адрес. Блок не длиннее самого окна — максимум 15 минут.
 	sendCodeEmailKeyPrefix = "rl:send-code:email:"
-	sendCodeEmailLimit     = 10
-	sendCodeDay            = 24 * time.Hour
+	sendCodeEmailLimit     = 5
+	sendCodeEmailWindow    = 15 * time.Minute
 
 	// sendCodeGlobalKey — rl:send-code:global: писем в сутки на весь сервис.
 	// Потолок, который не пробить даже с многих адресов: рассылка спамера
 	// не сожжёт квоту почтового провайдера, и вход остаётся доступен честным.
-	sendCodeGlobalKey   = "rl:send-code:global"
-	sendCodeGlobalLimit = 100
+	sendCodeGlobalKey    = "rl:send-code:global"
+	sendCodeGlobalLimit  = 100
+	sendCodeGlobalWindow = 24 * time.Hour
 
 	// verifyCodeIPKeyPrefix — rl:verify-code:ip:<ip>: проверок кода в минуту
-	// с адреса. Сам код защищён тремя попытками и одноразовостью — лимит
+	// с адреса. Сам код защищён пятью попытками и одноразовостью — лимит
 	// останавливает заливку ручки запросами.
 	verifyCodeIPKeyPrefix = "rl:verify-code:ip:"
 	verifyCodeIPLimit     = 30
@@ -76,10 +78,10 @@ type (
 	}
 )
 
-// sendCode: проверка email -> кулдаун -> новый код в Redis -> письмо.
-// Ответ 200 одинаков для существующего и нового адреса: иначе по ответу
-// можно узнать, у каких почт есть аккаунт. Пользователь создаётся позже,
-// при верном коде.
+// sendCode: проверка email -> пауза -> лимиты -> кулдаун -> код в Redis ->
+// письмо. Ответ 200 одинаков для существующего и нового адреса: иначе по
+// ответу можно узнать, у каких почт есть аккаунт. Пользователь создаётся
+// позже, при верном коде.
 func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	var req sendCodeRequest
 	if !httputil.Decode(w, r, &req) {
@@ -88,6 +90,20 @@ func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	email, err := user.NormalizeEmail(req.Email)
 	if err != nil {
 		httputil.Error(w, http.StatusBadRequest, "invalid_email")
+		return
+	}
+
+	// Пауза между письмами проверяется ДО списания лимитов: повторный клик
+	// по кнопке упирается в кулдаун и не сжигает окно «5 писем за 15 минут» —
+	// кулдаун не отправка.
+	left, err := h.codes.PeekCooldown(r.Context(), email)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if left > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((left+time.Second-1)/time.Second)))
+		httputil.Error(w, http.StatusTooManyRequests, "cooldown")
 		return
 	}
 
@@ -104,13 +120,14 @@ func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Кулдаун берём до генерации и отправки: не чаще одного письма в минуту
-	// на адрес, иначе можно выжечь лимиты почтового API.
-	allowed, err := h.codes.StartCooldown(r.Context(), email)
+	// на адрес, иначе можно выжечь лимиты почтового API. После peek возможна
+	// гонка — параллельный запрос успел начать паузу; отвечаем тем же кодом.
+	claimed, err := h.codes.StartCooldown(r.Context(), email)
 	if err != nil {
 		h.fail(w, r, fmt.Errorf("start cooldown %s: %w", email, err))
 		return
 	}
-	if !allowed {
+	if !claimed {
 		w.Header().Set("Retry-After", strconv.Itoa(int(CooldownTTL.Seconds())))
 		httputil.Error(w, http.StatusTooManyRequests, "cooldown")
 		return
@@ -143,9 +160,9 @@ func (h *Handler) allowSendCode(ctx context.Context, r *http.Request, email stri
 		limit  int
 		window time.Duration
 	}{
-		{sendCodeIPKeyPrefix + ip, sendCodeIPLimit, sendCodeWindow},
-		{sendCodeEmailKeyPrefix + email, sendCodeEmailLimit, sendCodeDay},
-		{sendCodeGlobalKey, sendCodeGlobalLimit, sendCodeDay},
+		{sendCodeIPKeyPrefix + ip, sendCodeIPLimit, sendCodeIPWindow},
+		{sendCodeEmailKeyPrefix + email, sendCodeEmailLimit, sendCodeEmailWindow},
+		{sendCodeGlobalKey, sendCodeGlobalLimit, sendCodeGlobalWindow},
 	} {
 		allowed, retryAfter, err := h.limits.Allow(ctx, l.key, l.limit, l.window)
 		if err != nil || !allowed {
@@ -205,14 +222,22 @@ func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ok, err := h.codes.ConsumeCode(r.Context(), email, req.Code)
+	res, err := h.codes.ConsumeCode(r.Context(), email, req.Code)
 	if err != nil {
 		h.fail(w, r, fmt.Errorf("consume code %s: %w", email, err))
 		return
 	}
-	if !ok {
-		// Ответ одинаков для неверного кода, исчерпанных попыток и отсутствия
-		// кода: иначе по поведению можно подобрать код, не отправляя письма.
+	switch res {
+	case ConsumeOK:
+		// Код верен и сожжён: войти по нему можно только один раз.
+	case ConsumeExhausted:
+		// Попытки кончились, код аннулирован. Отдельный код ошибки: пользователю
+		// нужен новый код, а не пятая правка цифры.
+		httputil.Error(w, http.StatusBadRequest, "code_exhausted")
+		return
+	default:
+		// Ответ одинаков для неверного кода и отсутствия кода: иначе по
+		// поведению можно подобрать код, не отправляя письма.
 		httputil.Error(w, http.StatusBadRequest, "invalid_code")
 		return
 	}

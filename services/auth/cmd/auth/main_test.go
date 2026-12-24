@@ -43,6 +43,10 @@ const (
 
 	// cooldownPrefix — ключ кулдауна отправки кода (internal/login).
 	cooldownPrefix = "otp:cooldown:"
+
+	// sendCodeIPKey — IP-окно «5 писем за 15 минут» для адреса клиента:
+	// тесты шлют коды десятками, окно снимают вручную.
+	sendCodeIPKey = "rl:send-code:ip:127.0.0.1"
 )
 
 var codeRe = regexp.MustCompile(`\b(\d{6})\b`)
@@ -205,11 +209,12 @@ func TestEndToEnd(t *testing.T) {
 	verify := func(code string) string {
 		return body(map[string]string{"email": email, "code": code})
 	}
-	// sendCode запрашивает код и достаёт его из письма. Кулдаун снимает сам —
-	// ждать минуту тесту незачем, сам кулдаун проверен ниже.
+	// sendCode запрашивает код и достаёт его из письма. Кулдаун и IP-окно
+	// «5 писем за 15 минут» снимает сам — ждать тесту незачем, сам кулдаун
+	// проверен ниже.
 	sendCode := func(t *testing.T) string {
 		t.Helper()
-		rdb.Del(ctx, cooldownPrefix+canonical)
+		rdb.Del(ctx, cooldownPrefix+canonical, sendCodeIPKey)
 		c.want("POST", "/api/auth/send-code", body(map[string]string{"email": email}), http.StatusOK)
 		return mailCatcher.lastCode(t)
 	}
@@ -259,7 +264,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("код сгорает после трёх неверных попыток", func(t *testing.T) {
+	t.Run("код сгорает после пяти неверных попыток", func(t *testing.T) {
 		code = sendCode(t)
 		ttl0, err := rdb.TTL(ctx, codeKey).Result()
 		if err != nil {
@@ -271,10 +276,15 @@ func TestEndToEnd(t *testing.T) {
 		if code == wrong {
 			wrong = "111111"
 		}
-		for i := 1; i <= 3; i++ {
+		for i := 1; i <= 5; i++ {
+			// Пятая неверная попытка сама аннулирует код и получает отдельный ответ.
+			want := `{"error":"invalid_code"}`
+			if i == 5 {
+				want = `{"error":"code_exhausted"}`
+			}
 			raw, _ := c.want("POST", "/api/auth/verify-code", verify(wrong), http.StatusBadRequest)
-			if raw != `{"error":"invalid_code"}` {
-				t.Errorf("attempt %d: body = %s, want invalid_code", i, raw)
+			if raw != want {
+				t.Errorf("attempt %d: body = %s, want %s", i, raw, want)
 			}
 			if i == 1 {
 				// Неверная попытка списывает счётчик, но не продлевает срок кода.
@@ -284,7 +294,8 @@ func TestEndToEnd(t *testing.T) {
 				}
 			}
 		}
-		// Верный код уже не помогает: попытки исчерпаны, запись удалена.
+		// Запись удалена: попытки исчерпаны, даже верный код уже не помогает
+		// (после аннулирования это неотличимо от неверного — так и задумано).
 		raw, _ := c.want("POST", "/api/auth/verify-code", verify(code), http.StatusBadRequest)
 		if raw != `{"error":"invalid_code"}` {
 			t.Errorf("exhausted code: body = %s, want invalid_code", raw)
@@ -501,26 +512,29 @@ func TestEndToEnd(t *testing.T) {
 		}
 		rdb.Del(ctx, "rl:verify-code:ip:127.0.0.1")
 
-		// send-code: 10 писем в сутки на адрес — кулдаун снимаем вручную.
+		// send-code: 5 писем за 15 минут на адрес — кулдаун снимаем вручную.
+		// Шестой запрос упирается в окно и ждёт не дольше 15 минут.
 		spam := "spam-" + uuid.NewString()[:8] + "@example.com"
-		for i := 0; i < 10; i++ {
-			rdb.Del(ctx, cooldownPrefix+spam)
+		for i := 0; i < 5; i++ {
+			rdb.Del(ctx, cooldownPrefix+spam, sendCodeIPKey)
 			flood.want("POST", "/api/auth/send-code", body(map[string]string{"email": spam}), http.StatusOK)
 		}
-		rdb.Del(ctx, cooldownPrefix+spam)
+		rdb.Del(ctx, cooldownPrefix+spam, sendCodeIPKey)
 		raw, _ = flood.want("POST", "/api/auth/send-code", body(map[string]string{"email": spam}), http.StatusTooManyRequests)
 		if raw != `{"error":"too_many_requests"}` {
-			t.Errorf("11th send-code: body = %s, want too_many_requests", raw)
+			t.Errorf("6th send-code: body = %s, want too_many_requests", raw)
 		}
 
-		// Дневной потолок сервиса исчерпан — отказ даже для нового адреса:
+		// Суточный потолок сервиса исчерпан — отказ даже для нового адреса:
 		// спамер с многих IP не сожжёт квоту почтового провайдера.
+		// IP-окно чистим: проверяется именно глобальный лимит.
 		rdb.Set(ctx, "rl:send-code:global", 100, time.Hour)
+		rdb.Del(ctx, sendCodeIPKey)
 		raw, _ = flood.want("POST", "/api/auth/send-code", body(map[string]string{"email": "fresh-" + uuid.NewString() + "@example.com"}), http.StatusTooManyRequests)
 		if raw != `{"error":"too_many_requests"}` {
 			t.Errorf("send-code over the global limit: body = %s, want too_many_requests", raw)
 		}
-		rdb.Del(ctx, "rl:send-code:global")
+		rdb.Del(ctx, "rl:send-code:global", sendCodeIPKey)
 	})
 
 	t.Run("слишком большое тело отклоняется", func(t *testing.T) {

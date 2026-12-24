@@ -43,7 +43,6 @@ type Version struct {
 	DisplayName   string
 	S3OriginalKey string
 	S3StreamKey   *string // ключ плейлиста нарезки; nil, пока нарезки нет
-	WaveformPeaks []float32
 	DurationMS    *int
 	// Lufs — интегрированная громкость (ITU-R BS.1770) из события ready;
 	// nil, пока нарезки нет или она не удалась.
@@ -89,7 +88,6 @@ type VersionResponse struct {
 	SlotLabel        string           `json:"slot_label"`
 	Position         int              `json:"position"`
 	DisplayName      string           `json:"display_name"`
-	WaveformPeaks    []float32        `json:"waveform_peaks"`
 	DurationMS       *int             `json:"duration_ms"`
 	Lufs             *float64         `json:"lufs"`
 	FileSizeBytes    int64            `json:"file_size_bytes"`
@@ -106,7 +104,6 @@ func NewVersionResponse(v Version) VersionResponse {
 		SlotLabel:        v.SlotLabel,
 		Position:         v.Position,
 		DisplayName:      v.DisplayName,
-		WaveformPeaks:    v.WaveformPeaks,
 		DurationMS:       v.DurationMS,
 		Lufs:             v.Lufs,
 		FileSizeBytes:    v.FileSizeBytes,

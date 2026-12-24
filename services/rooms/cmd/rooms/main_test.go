@@ -84,17 +84,16 @@ type (
 		Comments     []commentJSON `json:"comments"`
 	}
 	versionJSON struct {
-		ID               string    `json:"id"`
-		SlotLabel        string    `json:"slot_label"`
-		Position         int       `json:"position"`
-		DisplayName      string    `json:"display_name"`
-		WaveformPeaks    []float32 `json:"waveform_peaks"`
-		DurationMS       *int      `json:"duration_ms"`
-		Lufs             *float64  `json:"lufs"`
-		FileSizeBytes    int64     `json:"file_size_bytes"`
-		ProcessingStatus string    `json:"processing_status"`
-		AccessStatus     string    `json:"access_status"`
-		AllowDownload    bool      `json:"allow_download"`
+		ID               string   `json:"id"`
+		SlotLabel        string   `json:"slot_label"`
+		Position         int      `json:"position"`
+		DisplayName      string   `json:"display_name"`
+		DurationMS       *int     `json:"duration_ms"`
+		Lufs             *float64 `json:"lufs"`
+		FileSizeBytes    int64    `json:"file_size_bytes"`
+		ProcessingStatus string   `json:"processing_status"`
+		AccessStatus     string   `json:"access_status"`
+		AllowDownload    bool     `json:"allow_download"`
 	}
 	commentJSON struct {
 		ID          string  `json:"id"`
@@ -748,7 +747,7 @@ func TestEndToEnd(t *testing.T) {
 		verA = decode[versionJSON](t, raw)
 		if verA.ID != up.AudioID || verA.SlotLabel != "A" || verA.Position != 1 || verA.DisplayName != "mix" ||
 			verA.FileSizeBytes != freeMaxFile || verA.ProcessingStatus != "pending" || verA.AccessStatus != "active" ||
-			verA.WaveformPeaks != nil || verA.DurationMS != nil || verA.Lufs != nil {
+			verA.DurationMS != nil || verA.Lufs != nil {
 			t.Errorf("version A = %s", raw)
 		}
 
@@ -826,14 +825,17 @@ func TestEndToEnd(t *testing.T) {
 		audio.Processing(events, roomID, verA.ID, ownerID)
 		waitUntil(t, "processing", func() bool { return version(t, o, roomID, verA.ID).ProcessingStatus == "processing" })
 
-		audio.Ready(events, roomID, verA.ID, ownerID, "audio-stream/"+verA.ID+"/index.m3u8", 12.3456, -14.2, []float32{0.5, 1, 0.25})
+		audio.Ready(events, roomID, verA.ID, ownerID, "audio-stream/"+verA.ID+"/index.m3u8", 12.3456, -14.2)
 		waitUntil(t, "ready", func() bool { return version(t, o, roomID, verA.ID).ProcessingStatus == "ready" })
 		v := version(t, o, roomID, verA.ID)
 		// lufs в базе REAL (float4): -14.2 возвращается как float64(float32(-14.2)).
-		if len(v.WaveformPeaks) != 3 || v.DurationMS == nil || *v.DurationMS != 12346 ||
+		if v.DurationMS == nil || *v.DurationMS != 12346 ||
 			v.Lufs == nil || *v.Lufs != float64(float32(-14.2)) {
-			t.Errorf("version = peaks %v, duration %v, lufs %v; want 3 peaks, 12346 ms and -14.2 LUFS",
-				v.WaveformPeaks, v.DurationMS, v.Lufs)
+			t.Errorf("version = duration %v, lufs %v; want 12346 ms and -14.2 LUFS", v.DurationMS, v.Lufs)
+		}
+		// Пиков волны в ответе больше нет: волна — файлы l0/l1/l2.bin в S3.
+		if raw, _ := o.want(http.MethodGet, path(roomID, ""), "", http.StatusOK); strings.Contains(raw, "waveform_peaks") {
+			t.Errorf("room response still carries waveform_peaks: %s", raw)
 		}
 
 		// Повторная доставка и поздний failed не откатывают готовую версию.
@@ -1181,7 +1183,7 @@ func TestEndToEnd(t *testing.T) {
 				// Версию удалили, пока воркер «резал»: пришедшее после этого ready
 				// должно поставить задачу на уборку её файлов.
 				before := lastSeq(t, js, audio.JobsStream)
-				audio.Ready(events, roomID, v.ID, ownerID, "audio-stream/"+v.ID+"/index.m3u8", 10, -10, nil)
+				audio.Ready(events, roomID, v.ID, ownerID, "audio-stream/"+v.ID+"/index.m3u8", 10, -10)
 				waitUntil(t, "cleanup job for a deleted version", func() bool {
 					if lastSeq(t, js, audio.JobsStream) <= before {
 						return false

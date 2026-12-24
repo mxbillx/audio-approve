@@ -1,6 +1,6 @@
 // Package ffmpeg_worker — один прогон ffmpeg на трек. Исходник декодируется
 // один раз, а дальше звук расходится на три ветки: измерение громкости
-// (lufs_checker), пики (peak_generator) и нарезку (audio_cutter). Каждая
+// (lufs_checker), волну (peak_generator) и нарезку (audio_cutter). Каждая
 // ветка остаётся в своём пакете и сама знает свой фильтр, выход и разбор
 // результата — оркестратор только собирает их в одну команду.
 package ffmpeg_worker
@@ -16,7 +16,7 @@ import (
 
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/audio_cutter"
 	"github.com/mxbillx/audio-approve/services/transcoder/internal/lufs_checker"
-	"github.com/mxbillx/audio-approve/services/transcoder/internal/peak_generator"
+	"github.com/mxbillx/audio-approve/services/transcoder/internal/waveform_generator"
 )
 
 // waitDelay — сколько дать ffmpeg-у на завершение после закрытия труб:
@@ -31,7 +31,7 @@ const (
 	StageFFmpeg Stage = iota + 1
 	// StageLUFS — прогон прошёл, но итог громкости не разобрался.
 	StageLUFS
-	// StagePeaks — поток PCM для пиков оборвался.
+	// StagePeaks — поток PCM для волны оборвался.
 	StagePeaks
 	// StageCut — артефакты нарезки неполные.
 	StageCut
@@ -49,33 +49,32 @@ func (e *Error) Unwrap() error { return e.Err }
 // Worker запускает общий прогон. Создаётся один раз на сервис.
 type Worker struct {
 	lufs   *lufs_checker.Checker
-	peaks  *peak_generator.Generator
+	wave   *waveform_generator.Generator
 	cutter *audio_cutter.Cutter
 }
 
 // New собирает оркестратор из веток.
-func New(lufs *lufs_checker.Checker, peaks *peak_generator.Generator, cutter *audio_cutter.Cutter) *Worker {
-	return &Worker{lufs: lufs, peaks: peaks, cutter: cutter}
+func New(lufs *lufs_checker.Checker, wave *waveform_generator.Generator, cutter *audio_cutter.Cutter) *Worker {
+	return &Worker{lufs: lufs, wave: wave, cutter: cutter}
 }
 
 // Result — итоги одного прогона: что намерили и где нарезка. Cut чистит
 // вызывающий (Cut.Cleanup) после выгрузки в S3.
 type Result struct {
-	LUFS  float64
-	Peaks []float32
-	Cut   *audio_cutter.CutResult
+	LUFS     float64
+	Waveform *waveform_generator.Waveform
+	Cut      *audio_cutter.CutResult
 }
 
-// Process одним прогоном ffmpeg измеряет громкость и пики src и нарезает
-// его в HLS. durationSec — длительность из ffprobe: по ней пики делятся на
-// бакеты, ffprobe здесь повторно не вызывается. Потолок времени задаёт ctx
-// вызывающего. При любой ошибке возвращается *Error, файлы нарезки убираются.
-func (w *Worker) Process(ctx context.Context, src string, durationSec float64) (*Result, error) {
+// Process одним прогоном ffmpeg измеряет громкость и волну src и нарезает
+// его в HLS. Потолок времени задаёт ctx вызывающего. При любой ошибке
+// возвращается *Error, файлы нарезки убираются.
+func (w *Worker) Process(ctx context.Context, src string) (*Result, error) {
 	workDir, err := w.cutter.NewWorkDir()
 	if err != nil {
 		return nil, &Error{Stage: StageCut, Err: err}
 	}
-	res, err := w.run(ctx, src, durationSec, workDir)
+	res, err := w.run(ctx, src, workDir)
 	if err != nil {
 		// Недоделанная нарезка в S3 не попадёт — ей тут не место.
 		os.RemoveAll(workDir)
@@ -85,7 +84,7 @@ func (w *Worker) Process(ctx context.Context, src string, durationSec float64) (
 }
 
 // run — сам прогон и разбор его результатов.
-func (w *Worker) run(ctx context.Context, src string, durationSec float64, workDir string) (*Result, error) {
+func (w *Worker) run(ctx context.Context, src, workDir string) (*Result, error) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", w.args(src, workDir)...)
 	// Не оставлять ffmpeg зависшим вечно, если трубы закрылись раньше процесса.
 	cmd.WaitDelay = waitDelay
@@ -110,7 +109,7 @@ func (w *Worker) run(ctx context.Context, src string, durationSec float64, workD
 
 	// PCM читаем сразу и без пауз — по той же причине: пока трубу не читают,
 	// ffmpeg стоит.
-	peaks, readErr := w.peaks.PeaksFromPCM(stdout, durationSec, peak_generator.Buckets)
+	wave, readErr := w.wave.WaveformFromPCM(stdout)
 
 	// Статус выхода — единственный источник истины о сбое самого прогона.
 	// Лог нужен и при успехе: из него берётся итог громкости.
@@ -131,11 +130,11 @@ func (w *Worker) run(ctx context.Context, src string, durationSec float64, workD
 	if err != nil {
 		return nil, &Error{Stage: StageCut, Err: err}
 	}
-	return &Result{LUFS: lufs, Peaks: peaks, Cut: cut}, nil
+	return &Result{LUFS: lufs, Waveform: wave, Cut: cut}, nil
 }
 
 // args — команда общего прогона. Выходы идут по порядку: громкость — в лог,
-// пики — в stdout, нарезка — в файлы.
+// волна — в stdout, нарезка — в файлы.
 func (w *Worker) args(src, workDir string) []string {
 	args := []string{
 		"-hide_banner", "-nostats", "-nostdin", "-y",
@@ -147,19 +146,19 @@ func (w *Worker) args(src, workDir string) []string {
 	}
 	args = append(args, w.lufs.OutputArgs()...)
 	args = append(args, "-map", "[peaks_out]")
-	args = append(args, w.peaks.OutputArgs()...)
+	args = append(args, w.wave.OutputArgs()...)
 	args = append(args, "-map", "[cut]")
 	return append(args, w.cutter.OutputArgs(workDir)...)
 }
 
 // filterGraph — граф общего прогона: [0:a] — первая аудиодорожка исходника,
-// остальные не читаются. Измерение и пики прогоняют звук через свои фильтры,
+// остальные не читаются. Измерение и волна прогоняют звук через свои фильтры,
 // нарезка берёт его как есть — формат задаёт энкодер.
 func (w *Worker) filterGraph() string {
 	return strings.Join([]string{
 		"[0:a]asplit=3[lufs_in][peaks_in][cut]",
 		"[lufs_in]" + w.lufs.Filter() + "[lufs_out]",
-		"[peaks_in]" + w.peaks.Filter() + "[peaks_out]",
+		"[peaks_in]" + w.wave.Filter() + "[peaks_out]",
 	}, ";")
 }
 
