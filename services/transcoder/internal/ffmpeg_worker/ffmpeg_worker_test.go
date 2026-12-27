@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,9 +37,6 @@ func newCutter(t *testing.T) *audio_cutter.Cutter {
 	}
 	return cutter
 }
-
-// pointSize — байт на точку волны: peak, rms, r, g, b.
-const pointSize = 5
 
 // makeSource создаёт тестовый трек: 4 секунды синуса, первая секунда
 // громкая (0.5), остальные тихие (0.2) — по волне видно, что считалась
@@ -116,58 +114,31 @@ func TestProcessMatchesSeparateRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("separate waveform: %v", err)
 	}
-	for _, level := range []struct {
-		name     string
-		got, exp []byte
-	}{
-		{"L0", res.Waveform.L0, wantWave.L0},
-		{"L1", res.Waveform.L1, wantWave.L1},
-		{"L2", res.Waveform.L2, wantWave.L2},
-	} {
-		if !bytes.Equal(level.got, level.exp) {
-			t.Errorf("wave %s differs from the separate run: %d vs %d bytes", level.name, len(level.got), len(level.exp))
-		}
+	if !bytes.Equal(res.Waveform.Data, wantWave.Data) {
+		t.Errorf("wave.bin differs from the separate run: %d vs %d bytes", len(res.Waveform.Data), len(wantWave.Data))
 	}
-	// 4 секунды трека — 400 детальных точек, 40 средних и 8 обзорных.
-	for _, tc := range []struct {
-		name  string
-		level []byte
-		want  int
-	}{
-		{"L2", res.Waveform.L2, 400},
-		{"L1", res.Waveform.L1, 40},
-		{"L0", res.Waveform.L0, 8},
-	} {
-		if got := len(tc.level) / pointSize; got != tc.want {
-			t.Errorf("%s = %d points, want %d", tc.name, got, tc.want)
-		}
+
+	wantLen := waveform_generator.TargetPoints * waveform_generator.PointSize
+	if len(res.Waveform.Data) != wantLen {
+		t.Fatalf("wave.bin = %d bytes, want %d", len(res.Waveform.Data), wantLen)
 	}
-	// Волна отражает форму трека: громкое начало, тихий хвост. При сведении
-	// стерео в моно ffmpeg берёт от канала 0.707: 0.5 даёт 0.35, 0.2 — 0.14.
-	// Точки Level 2 — по 10 мс, 255 = 0 dBFS.
+
+	// Волна отражает форму трека с нормализацией к максимуму:
+	// первая четверть (1-я секунда, амплитуда 0.5) ≈ 255,
+	// остальные три четверти (амплитуда 0.2, отношение 0.4) ≈ 0.4^1.25 * 255 ≈ 81.
+	wantTail := byte(math.Round(math.Pow(0.4, 1.25) * 255))
 	for _, tc := range []struct {
 		name   string
 		point  int
 		lo, hi byte
 	}{
-		{"начало", 0, 84, 94},
-		{"конец громкой секунды", 99, 84, 94},
-		{"хвост", 399, 31, 41},
+		{"начало громкой секунды", 10, 245, 255},
+		{"середина громкой секунды", waveform_generator.TargetPoints / 8, 245, 255},
+		{"тихий хвост", waveform_generator.TargetPoints - 10, wantTail - 6, wantTail + 6},
 	} {
-		if p := res.Waveform.L2[tc.point*pointSize]; p < tc.lo || p > tc.hi {
+		p := res.Waveform.Data[tc.point*waveform_generator.PointSize]
+		if p < tc.lo || p > tc.hi {
 			t.Errorf("peak at %s (point %d) = %d, want %d..%d", tc.name, tc.point, p, tc.lo, tc.hi)
-		}
-	}
-	// Тон чистый (440 Гц) — цвет точек один и тот же по всему треку.
-	// Первая обзорная точка пропущена: в неё попадает разгон фильтров.
-	first := res.Waveform.L0[pointSize+2 : 2*pointSize]
-	for p := 1; p < len(res.Waveform.L0)/pointSize; p++ {
-		color := res.Waveform.L0[p*pointSize+2 : (p+1)*pointSize]
-		for ch := range first {
-			if d := int(color[ch]) - int(first[ch]); d > 4 || d < -4 {
-				t.Errorf("L0 point %d color = %v, want within 4 of %v", p, color, first)
-				break
-			}
 		}
 	}
 

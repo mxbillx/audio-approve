@@ -14,6 +14,7 @@ export type RequestOptions = {
   // skipAuthRefresh — не ходить на refresh при 401. Так ходят сами refresh и
   // logout: иначе их 401 запускал бы ещё один refresh.
   skipAuthRefresh?: boolean;
+  headers?: Record<string, string>;
 };
 
 // TokenStore — откуда брать access-токен и как обновлять пару. Класс не знает
@@ -63,25 +64,33 @@ export class HttpClient {
   }
 
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { method = "GET", body, auth = true, skipAuthRefresh = false } = options;
+    const {
+      method = "GET",
+      body,
+      auth = true,
+      skipAuthRefresh = false,
+      headers: extraHeaders,
+    } = options;
+
     // send читает токен в момент вызова, поэтому после refresh повтор уйдёт
     // уже с новым токеном.
     const send = async (): Promise<Response> => {
-      const headers: Record<string, string> = { Accept: "application/json" };
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        ...extraHeaders,
+      };
       if (body !== undefined) headers["Content-Type"] = "application/json";
       const token = this.store?.getAccessToken() ?? null;
       if (auth && token) headers["Authorization"] = `Bearer ${token}`;
+
       try {
         return await fetch(this.baseUrl + path, {
           method,
           headers,
           body: body === undefined ? undefined : JSON.stringify(body),
-          // same-origin — значение по умолчанию: refresh-cookie (httpOnly,
-          // Path=/api/auth) уходит на /api/auth/* сама, из JS она недоступна.
           credentials: "same-origin",
         });
       } catch {
-        // Сеть, CORS, сервер лежит — ответа нет вовсе.
         throw new ApiError(0, "network");
       }
     };

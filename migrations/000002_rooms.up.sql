@@ -52,12 +52,12 @@ CREATE UNIQUE INDEX uq_rooms_free_single_active
 CREATE TABLE rooms.audio_versions (
     id                  UUID PRIMARY KEY DEFAULT uuidv7(),
     room_id             UUID NOT NULL REFERENCES rooms.rooms(id) ON DELETE CASCADE,
-    slot_label          VARCHAR(8) NOT NULL, -- 'A', 'B', 'C', 'D', 'E'
-    position            SMALLINT NOT NULL,   -- 1, 2, 3, 4, 5
+    version_number      SMALLINT NOT NULL,   -- 1, 2, 3, 4, 5
     display_name        VARCHAR(255) NOT NULL,
+    lufs REAL NULL,
+    allow_download BOOLEAN NOT NULL DEFAULT FALSE
     s3_original_key     TEXT NOT NULL,
     s3_stream_key       TEXT NULL,
-    waveform_peaks      REAL[] NULL,         -- массив float32: пики для рисования волны в плеере
     duration_ms         INT NULL CHECK (duration_ms IS NULL OR (duration_ms > 0 AND duration_ms <= 7200000)),
     file_size_bytes     BIGINT NOT NULL CHECK (file_size_bytes >= 0),
     processing_status   VARCHAR(20) NOT NULL DEFAULT 'pending'
@@ -88,14 +88,15 @@ CREATE INDEX idx_audio_versions_delete_scheduled
 CREATE TABLE rooms.audio_comments (
     id           UUID PRIMARY KEY DEFAULT uuidv7(),
     room_id      UUID NOT NULL REFERENCES rooms.rooms(id) ON DELETE CASCADE,
-    version_id   UUID NULL REFERENCES rooms.audio_versions(id) ON DELETE SET NULL,
+    version_id   UUID NOT NULL REFERENCES rooms.audio_versions(id) ON DELETE CASCADE,
+    parent_id    UUID NULL REFERENCES rooms.audio_comments(id) ON DELETE CASCADE,
     author_id    UUID NULL,
     guest_name   VARCHAR(100) NULL,
     timestamp_ms INT NOT NULL CHECK (timestamp_ms >= 0),
-    body         TEXT NOT NULL,
+    body         TEXT NOT NULL CHECK (length(trim(body)) > 0),
     is_resolved  BOOLEAN NOT NULL DEFAULT FALSE,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_audio_comments_room_time
-    ON rooms.audio_comments (room_id, timestamp_ms);
+CREATE INDEX idx_audio_comments_version_ts
+    ON rooms.audio_comments (version_id, timestamp_ms, created_at);

@@ -74,29 +74,12 @@ func TestHashAndCheckPassword(t *testing.T) {
 	}
 }
 
-func TestSlots(t *testing.T) {
-	for pos := 1; pos <= maxSlots; pos++ {
-		label := SlotLabel(pos)
-		if len(label) != 1 || SlotPosition(label) != pos {
-			t.Errorf("SlotLabel(%d) = %q, SlotPosition(%q) = %d", pos, label, label, SlotPosition(label))
-		}
-	}
-	if SlotLabel(1) != "A" || SlotLabel(2) != "B" || SlotLabel(26) != "Z" {
-		t.Errorf("SlotLabel(1,2,26) = %q %q %q, want A B Z", SlotLabel(1), SlotLabel(2), SlotLabel(26))
-	}
-	for _, label := range []string{"", "AA", "a", "1", "~abcdef0", "А", "АБ"} { // «А» — кириллица
-		if got := SlotPosition(label); got != 0 {
-			t.Errorf("SlotPosition(%q) = %d, want 0", label, got)
-		}
-	}
-}
-
 func TestVersionLimit(t *testing.T) {
 	for _, tt := range []struct {
 		max  int
 		want int
 	}{
-		{2, 2}, {10, 10}, {0, maxSlots}, {-1, maxSlots}, {99, maxSlots},
+		{2, 2}, {10, 10}, {0, maxVersions}, {-1, maxVersions}, {99, maxVersions},
 	} {
 		sub := subscription.Subscription{MaxVersions: tt.max}
 		if got := versionLimit(sub); got != tt.want {

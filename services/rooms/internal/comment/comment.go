@@ -23,6 +23,7 @@ type Comment struct {
 	ID          string
 	RoomID      string
 	VersionID   *string
+	ParentID    *string // nil — корневой комментарий, не nil — ответ 1-го уровня
 	AuthorID    *string // кто написал: пользователь сервиса...
 	GuestName   *string // ...или гость по ссылке
 	TimestampMS int
@@ -64,6 +65,7 @@ func normalizeText(raw string, max int, multiline bool) (string, error) {
 type Response struct {
 	ID          string    `json:"id"`
 	VersionID   *string   `json:"version_id"`
+	ParentID    *string   `json:"parent_id"`
 	AuthorID    *string   `json:"author_id"`
 	GuestName   *string   `json:"guest_name"`
 	TimestampMS int       `json:"timestamp_ms"`
@@ -77,6 +79,7 @@ func NewResponse(c Comment) Response {
 	return Response{
 		ID:          c.ID,
 		VersionID:   c.VersionID,
+		ParentID:    c.ParentID,
 		AuthorID:    c.AuthorID,
 		GuestName:   c.GuestName,
 		TimestampMS: c.TimestampMS,

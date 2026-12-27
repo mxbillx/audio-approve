@@ -22,8 +22,8 @@ import (
 
 // versionColumns — колонки rooms.audio_versions в порядке полей Version
 // (lufs — после duration_ms, allow_download — перед CreatedAt).
-const versionColumns = `id, room_id, slot_label, position, display_name, s3_original_key, s3_stream_key,
-	duration_ms, lufs, file_size_bytes, processing_status, access_status, allow_download, created_at`
+const versionColumns = `id, room_id, version_number, display_name, lufs, allow_download,
+	s3_original_key, s3_stream_key, duration_ms, file_size_bytes, processing_status, access_status, created_at`
 
 // VersionRepository — таблица rooms.audio_versions в Postgres.
 type VersionRepository struct {
@@ -40,7 +40,7 @@ func (r *VersionRepository) Get(ctx context.Context, id string) (Version, error)
 	return scanVersion(r.pool.QueryRow(ctx, q, id))
 }
 
-// ListByRoom возвращает живые версии комнаты по порядку слотов. onlyActive —
+// ListByRoom возвращает живые версии комнаты по порядку номеров. onlyActive —
 // только доступные: так комнату видит гость, замороженное видит лишь владелец.
 func (r *VersionRepository) ListByRoom(ctx context.Context, roomID string, onlyActive bool) ([]Version, error) {
 	q := `SELECT ` + versionColumns + ` FROM rooms.audio_versions
@@ -48,7 +48,7 @@ func (r *VersionRepository) ListByRoom(ctx context.Context, roomID string, onlyA
 	if onlyActive {
 		q += ` AND access_status = 'active'`
 	}
-	rows, err := r.pool.Query(ctx, q+` ORDER BY position`, roomID)
+	rows, err := r.pool.Query(ctx, q+` ORDER BY version_number`, roomID)
 	if err != nil {
 		return nil, fmt.Errorf("rooms.audio_versions: list by room %s: %w", roomID, err)
 	}
@@ -65,7 +65,7 @@ func (r *VersionRepository) ListByRoom(ctx context.Context, roomID string, onlyA
 	return versions, rows.Err()
 }
 
-// CountLive — сколько живых версий в комнате, то есть занятых слотов.
+// CountLive — сколько живых версий в комнате.
 func (r *VersionRepository) CountLive(ctx context.Context, roomID string) (int, error) {
 	return countLive(ctx, r.pool, roomID)
 }
@@ -123,7 +123,7 @@ func (r *VersionRepository) Confirm(ctx context.Context, in ConfirmInput) (Versi
 		return Version{}, ErrStorageLimit
 	}
 
-	position, free, err := freeSlot(ctx, tx, in.RoomID, versionLimit(sub))
+	versionNumber, free, err := freeVersionNumber(ctx, tx, in.RoomID, versionLimit(sub))
 	if err != nil {
 		return Version{}, err
 	}
@@ -132,10 +132,10 @@ func (r *VersionRepository) Confirm(ctx context.Context, in ConfirmInput) (Versi
 	}
 
 	v, err := scanVersion(tx.QueryRow(ctx, `INSERT INTO rooms.audio_versions
-		(id, room_id, slot_label, position, display_name, s3_original_key, file_size_bytes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		(id, room_id, version_number, display_name, s3_original_key, file_size_bytes)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING `+versionColumns,
-		in.AudioID, in.RoomID, SlotLabel(position), position, in.DisplayName, in.S3OriginalKey, in.FileSizeBytes))
+		in.AudioID, in.RoomID, versionNumber, in.DisplayName, in.S3OriginalKey, in.FileSizeBytes))
 	if uniqueViolation(err, "audio_versions_pkey") {
 		return Version{}, ErrAlreadyExists
 	}
@@ -148,35 +148,35 @@ func (r *VersionRepository) Confirm(ctx context.Context, in ConfirmInput) (Versi
 	return v, tx.Commit(ctx)
 }
 
-// freeSlot ищет первый свободный слот комнаты в пределах лимита версий.
+// freeVersionNumber ищет первый свободный порядковый номер версии комнаты в пределах лимита.
 // free == false — свободных слотов нет.
-func freeSlot(ctx context.Context, q postgres.Querier, roomID string, maxVersions int) (position int, free bool, err error) {
+func freeVersionNumber(ctx context.Context, q postgres.Querier, roomID string, maxVersions int) (versionNumber int, free bool, err error) {
 	const stmt = `SELECT p FROM generate_series(1, $2::smallint) AS p
 		WHERE NOT EXISTS (
 			SELECT 1 FROM rooms.audio_versions av
-			WHERE av.room_id = $1 AND av.deleted_at IS NULL AND av.position = p
+			WHERE av.room_id = $1 AND av.deleted_at IS NULL AND av.version_number = p
 		)
 		ORDER BY p
 		LIMIT 1`
-	err = q.QueryRow(ctx, stmt, roomID, maxVersions).Scan(&position)
+	err = q.QueryRow(ctx, stmt, roomID, maxVersions).Scan(&versionNumber)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}
-	return position, err == nil, err
+	return versionNumber, err == nil, err
 }
 
 // VersionPatch — что меняется в версии; nil — оставить как есть.
 type VersionPatch struct {
 	DisplayName *string
-	// SlotLabel — новый слот. Если он занят, версии меняются местами.
-	SlotLabel *string
+	// VersionNumber — новый порядковый номер версии. Если занят, версии меняются местами.
+	VersionNumber *int
 	// AllowDownload — разрешить (запретить) гостям скачивать оригинал.
 	AllowDownload *bool
 }
 
-// Update меняет настройки версии: имя, слот, разрешение на скачивание. Слоты
-// меняются под блокировкой комнаты: перестановка не должна идти параллельно с
-// подтверждением другой загрузки.
+// Update меняет настройки версии: имя, номер версии, разрешение на скачивание.
+// Номера меняются под блокировкой комнаты: перестановка не должна идти
+// параллельно с подтверждением другой загрузки.
 func (r *VersionRepository) Update(ctx context.Context, roomID, id string, p VersionPatch) (Version, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -193,8 +193,8 @@ func (r *VersionRepository) Update(ctx context.Context, roomID, id string, p Ver
 		return Version{}, err
 	}
 
-	if p.SlotLabel != nil && *p.SlotLabel != v.SlotLabel {
-		if err := moveSlot(ctx, tx, v, *p.SlotLabel); err != nil {
+	if p.VersionNumber != nil && *p.VersionNumber != v.VersionNumber {
+		if err := moveVersion(ctx, tx, v, *p.VersionNumber); err != nil {
 			return Version{}, err
 		}
 	}
@@ -215,31 +215,29 @@ func (r *VersionRepository) Update(ctx context.Context, roomID, id string, p Ver
 	return updated, tx.Commit(ctx)
 }
 
-// moveSlot ставит версию v на слот label. Если слот занят, обитатель
-// отправляется на старый слот v — версии меняются местами. Уникальность
-// (room_id, slot_label) держит индекс, и проверяет он каждую строку сразу,
-// поэтому обмен идёт через временную метку: реальные метки — одна буква,
-// метка с «~» столкнуться не может.
-func moveSlot(ctx context.Context, tx pgx.Tx, v Version, label string) error {
-	const set = `UPDATE rooms.audio_versions SET slot_label = $3, position = $4
+// moveVersion ставит версию v на позицию target. Если позиция занята, обитатель
+// отправляется на старый номер v — версии меняются местами. Уникальность
+// (room_id, version_number) держит индекс, и проверяет он каждую строку сразу,
+// поэтому обмен идёт через временный номер 0: реальные номера >= 1.
+func moveVersion(ctx context.Context, tx pgx.Tx, v Version, target int) error {
+	const set = `UPDATE rooms.audio_versions SET version_number = $3
 		WHERE id = $1 AND room_id = $2 AND deleted_at IS NULL`
 
-	target := SlotPosition(label)
 	var occupant string
-	err := tx.QueryRow(ctx, `UPDATE rooms.audio_versions SET slot_label = $4, position = 0
-		WHERE room_id = $1 AND slot_label = $2 AND deleted_at IS NULL AND id <> $3
-		RETURNING id`, v.RoomID, label, v.ID, "~"+v.ID[:7]).Scan(&occupant)
+	err := tx.QueryRow(ctx, `UPDATE rooms.audio_versions SET version_number = 0
+		WHERE room_id = $1 AND version_number = $2 AND deleted_at IS NULL AND id <> $3
+		RETURNING id`, v.RoomID, target, v.ID).Scan(&occupant)
 	switch {
 	case err == nil:
-		if _, err := tx.Exec(ctx, set, v.ID, v.RoomID, label, target); err != nil {
-			return fmt.Errorf("rooms.audio_versions: move %s to %s: %w", v.ID, label, err)
+		if _, err := tx.Exec(ctx, set, v.ID, v.RoomID, target); err != nil {
+			return fmt.Errorf("rooms.audio_versions: move %s to %d: %w", v.ID, target, err)
 		}
-		_, err = tx.Exec(ctx, set, occupant, v.RoomID, v.SlotLabel, v.Position)
-	case errors.Is(err, pgx.ErrNoRows): // слот свободен
-		_, err = tx.Exec(ctx, set, v.ID, v.RoomID, label, target)
+		_, err = tx.Exec(ctx, set, occupant, v.RoomID, v.VersionNumber)
+	case errors.Is(err, pgx.ErrNoRows): // позиция свободна
+		_, err = tx.Exec(ctx, set, v.ID, v.RoomID, target)
 	}
 	if err != nil {
-		return fmt.Errorf("rooms.audio_versions: swap slots in room %s: %w", v.RoomID, err)
+		return fmt.Errorf("rooms.audio_versions: swap versions in room %s: %w", v.RoomID, err)
 	}
 	return nil
 }
@@ -353,8 +351,9 @@ func countLive(ctx context.Context, q postgres.Querier, roomID string) (int, err
 func scanVersion(row pgx.Row) (Version, error) {
 	var v Version
 	err := row.Scan(
-		&v.ID, &v.RoomID, &v.SlotLabel, &v.Position, &v.DisplayName, &v.S3OriginalKey, &v.S3StreamKey,
-		&v.DurationMS, &v.Lufs, &v.FileSizeBytes, &v.ProcessingStatus, &v.AccessStatus, &v.AllowDownload, &v.CreatedAt,
+		&v.ID, &v.RoomID, &v.VersionNumber, &v.DisplayName, &v.Lufs, &v.AllowDownload,
+		&v.S3OriginalKey, &v.S3StreamKey, &v.DurationMS, &v.FileSizeBytes,
+		&v.ProcessingStatus, &v.AccessStatus, &v.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNotFoundVersion

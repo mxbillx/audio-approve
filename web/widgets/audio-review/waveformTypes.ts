@@ -18,7 +18,7 @@ export interface WaveformUrls {
 }
 
 export const WAVEFORM_LEGEND = [
-    { id: 'low', label: 'Low', range: '20–250 Гц', color: '#FF9614' },
-    { id: 'mid', label: 'Mid', range: '250–1600 Гц', color: '#8264FF' },
-    { id: 'high', label: 'High', range: '1.6–4 кГц', color: '#00E6FF' },
+    { id: 'low', label: 'Low', range: '20–250 Гц', color: '#065f46' },
+    { id: 'mid', label: 'Mid', range: '250–1600 Гц', color: '#10b981' },
+    { id: 'high', label: 'High', range: '1.6–4 кГц', color: '#2dd4bf' },
 ] as const;

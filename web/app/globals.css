@@ -2,20 +2,20 @@
 
 /* Палитра. Меняется здесь — перекрашивается вся страница. */
 @theme {
-  /* Студийный минимализм: графит, панели и один спокойный цинковый акцент. */
-  --color-bg: #F8F9FA;
-  --color-panel: #14171d;
-  --color-panel-2: #191d24;
-  --color-line: #1f242d;
-  --color-ink: #eceef2;
-  --color-muted: #9aa0ac;
-  --color-faint: #6d7380;
-  --color-accent: #a1a1aa;
-  --color-accent-2: #d4d4d8;
-  --color-ok: #4ade80;
+  /* Студийный светлый минимализм: тёплый светло-серый фон, белые панели и графитовый текст. */
+  --color-bg: #f8f9fa;
+  --color-panel: #ffffff;
+  --color-panel-2: #f1f3f5;
+  --color-line: #e4e4e7;
+  --color-ink: #18181b;
+  --color-muted: #52525b;
+  --color-faint: #71717a;
+  --color-accent: #18181b;
+  --color-accent-2: #27272a;
+  --color-ok: #16a34a;
   /* Деки сравнения: A — синий, B — зелёный. */
-  --color-deck-a: #5aa9ff;
-  --color-deck-b: #45d08c;
+  --color-deck-a: #3b82f6;
+  --color-deck-b: #10b981;
 }
 
 html,
@@ -33,18 +33,13 @@ body {
 
 html {
   scroll-behavior: smooth;
-  /* Родные списки и переключатели — тёмными, под тему. */
-  color-scheme: dark;
-  /* Строгий запрет горизонтального скролла: скрытые тултипы и прочие
-     absolutes у правого края не должны раздвигать страницу. */
+  /* Родные скроллбары, инпуты и системные контролы — светлыми, под тему. */
+  color-scheme: light;
   overflow-x: clip;
 }
 
 body {
   overflow-x: clip;
-}
-
-body {
   background: var(--color-bg);
   color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
@@ -56,8 +51,8 @@ body {
 }
 
 ::selection {
-  background: var(--color-accent);
-  color: #0b0d10;
+  background: #18181b;
+  color: #ffffff;
 }
 
 /* Минимальная зона нажатия 44×44: прозрачная область вокруг визуального

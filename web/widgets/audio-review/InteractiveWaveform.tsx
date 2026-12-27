@@ -5,7 +5,7 @@ import { renderWaveformCanvas } from './renderWaveformCanvas';
 import { useWaveformLevels } from './useWaveformLevels';
 import { WAVEFORM_LEGEND, WaveformUrls } from './waveformTypes';
 
-interface StudioWaveformPlayerProps {
+interface InteractiveWaveformProps {
     urls: WaveformUrls;
     currentTime: number;
     duration: number;
@@ -15,7 +15,7 @@ interface StudioWaveformPlayerProps {
     playbackRate?: number;
 }
 
-export const StudioWaveformPlayer: React.FC<StudioWaveformPlayerProps> = ({
+export const InteractiveWaveform: React.FC<InteractiveWaveformProps> = ({
     urls,
     currentTime,
     duration,
@@ -55,12 +55,9 @@ export const StudioWaveformPlayer: React.FC<StudioWaveformPlayerProps> = ({
         const observer = new ResizeObserver((entries) => {
             const w = entries[0]?.contentRect.width ?? 0;
             if (w > 0) {
-                setContainerWidth((prev) => {
-                    if (prev === 0) {
-                        setPxPerSec(Math.max(0.3, Math.min(200, w / 30)));
-                    }
-                    return w;
-                });
+                setContainerWidth(w);
+                const defaultWindowSec = w < 768 ? 30 : 60;
+                setPxPerSec(Math.max(0.3, Math.min(200, w / defaultWindowSec)));
             }
         });
 
@@ -204,25 +201,30 @@ export const StudioWaveformPlayer: React.FC<StudioWaveformPlayerProps> = ({
     const presets = [
         { label: '1м', windowSec: 60 },
         { label: '30с', windowSec: 30 },
-        { label: '3с', windowSec: 3 },
+        { label: '15с', windowSec: 15 },
     ];
 
+    const [showLegend, setShowLegend] = useState(false);
+
+    useEffect(() => {
+        if (!showLegend) return;
+        const timer = setTimeout(() => setShowLegend(false), 5000);
+        return () => clearTimeout(timer);
+    }, [showLegend]);
+
     return (
-        <div className="w-full py-3 select-none">
-
-
-
-
-            {/* Холст волны на 100% ширины экрана (от края до края) */}
+        <div className="w-full pt-2 pb-0 select-none">
             <div
                 ref={containerRef}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
-                onWheel={handleWheel}
                 className="relative w-full select-none cursor-grab active:cursor-grabbing"
                 style={{
-                    height, touchAction: 'none', userSelect: 'none', maskImage:
+                    height,
+                    touchAction: 'none',
+                    userSelect: 'none',
+                    maskImage:
                         'linear-gradient(to right, transparent 0px, black 14px, black calc(100% - 14px), transparent 100%)',
                     WebkitMaskImage:
                         'linear-gradient(to right, transparent 0px, black 14px, black calc(100% - 14px), transparent 100%)',
@@ -230,53 +232,9 @@ export const StudioWaveformPlayer: React.FC<StudioWaveformPlayerProps> = ({
             >
                 <canvas ref={canvasRef} className="block w-full h-full" />
             </div>
-            {/* Шапка: лёгкая легенда и чистые пресеты зума без лишних рамок */}
-            <div className="flex items-center justify-between gap-2 mb-2 px-4 sm:px-6 select-none">
-                <div className="flex items-center gap-3.5">
-                    {WAVEFORM_LEGEND.map((item) => (
-                        <span
-                            key={item.id}
-                            className="inline-flex items-center gap-1.5 select-none"
-                            title={`${item.label} (${item.range})`}
-                        >
-                            <span
-                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                style={{
-                                    backgroundColor: item.color,
-                                    boxShadow: `0 0 6px ${item.color}88`,
-                                }}
-                            />
-                            <span className="font-mono text-[11px] font-medium tracking-wide text-zinc-600">
-                                {item.label}
-                            </span>
-                            <span className="hidden sm:inline font-mono text-[10px] text-zinc-400">
-                                {item.range.replace(' Гц', 'Hz').replace(' кГц', 'kHz')}
-                            </span>
-                        </span>
-                    ))}
-                </div>
 
-                <div className="flex items-center gap-1">
-                    {isLoading && <span className="text-[11px] text-zinc-400 mr-1">Загрузка...</span>}
-                    {presets.map((preset) => {
-                        const targetPx = containerWidth > 0 ? containerWidth / preset.windowSec : 36;
-                        const isActive = Math.abs(pxPerSec - targetPx) < targetPx * 0.2;
-                        return (
-                            <button
-                                key={preset.label}
-                                type="button"
-                                onClick={() => containerWidth > 0 && setPxPerSec(containerWidth / preset.windowSec)}
-                                className={`px-2.5 py-1 rounded-lg font-mono text-xs tabular-nums transition cursor-pointer ${isActive
-                                    ? 'bg-zinc-900/[0.07] text-zinc-800 font-semibold'
-                                    : 'text-zinc-400 hover:text-zinc-700 hover:bg-zinc-900/[0.03]'
-                                    }`}
-                            >
-                                {preset.label}
-                            </button>
-                        );
-                    })}
-                </div>
-            </div>
+
         </div>
     );
 };
+

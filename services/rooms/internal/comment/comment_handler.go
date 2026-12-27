@@ -85,17 +85,18 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 
 // createRequest — тело POST /api/s/{share_slug}/comments.
 type createRequest struct {
-	VersionID   string `json:"version_id"`
-	TimestampMS int    `json:"timestamp_ms"`
-	Body        string `json:"body"`
+	VersionID   string  `json:"version_id"`
+	ParentID    *string `json:"parent_id"`
+	TimestampMS int     `json:"timestamp_ms"`
+	Body        string  `json:"body"`
 	// GuestName — как подписать комментарий; нужно гостю, авторизованному
 	// подпись не нужна — он подписан собой.
 	GuestName string `json:"guest_name"`
 }
 
-// create добавляет комментарий на таймкоде версии. Лимит по адресу
-// списывается до разбора тела: заблокированный запрос не должен тратить
-// ни чтение, ни базу.
+// create добавляет комментарий на таймкоде версии или ответ 1-го уровня. Лимит
+// по адресу списывается до разбора тела: заблокированный запрос не должен
+// тратить ни чтение, ни базу.
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	rm, ok := room.BySlug(w, r, h.rooms)
 	if !ok {
@@ -131,6 +132,16 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, http.StatusBadRequest, "invalid_version_id")
 		return
 	}
+
+	var parentID *string
+	if req.ParentID != nil && *req.ParentID != "" {
+		if _, err := uuid.Parse(*req.ParentID); err != nil {
+			httputil.Error(w, http.StatusBadRequest, "invalid_parent_id")
+			return
+		}
+		parentID = req.ParentID
+	}
+
 	v, err := h.versions.Get(r.Context(), req.VersionID)
 	switch {
 	case errors.Is(err, room.ErrNotFoundVersion), err == nil && (v.RoomID != rm.ID || v.AccessStatus != room.StatusActive):
@@ -143,13 +154,22 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, http.StatusConflict, "version_not_ready")
 		return
 	}
-	// Таймкод — внутри длительности версии (выше убедились, что она готова).
-	if req.TimestampMS < 0 || v.DurationMS != nil && req.TimestampMS > *v.DurationMS {
-		httputil.Error(w, http.StatusBadRequest, "invalid_timestamp")
-		return
+
+	// Для корневого комментария проверяем таймкод; для ответа он наследуется от родителя.
+	if parentID == nil {
+		if req.TimestampMS < 0 || v.DurationMS != nil && req.TimestampMS > *v.DurationMS {
+			httputil.Error(w, http.StatusBadRequest, "invalid_timestamp")
+			return
+		}
 	}
 
-	c := Comment{RoomID: rm.ID, VersionID: &req.VersionID, TimestampMS: req.TimestampMS, Body: body}
+	c := Comment{
+		RoomID:      rm.ID,
+		VersionID:   &req.VersionID,
+		ParentID:    parentID,
+		TimestampMS: req.TimestampMS,
+		Body:        body,
+	}
 	if claims, ok := middleware.UserFrom(r.Context()); ok {
 		c.AuthorID = &claims.Subject
 	} else {
@@ -163,7 +183,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 
 	created, err := h.comments.Create(r.Context(), c)
 	if err != nil {
-		fail(w, r, err)
+		switch {
+		case errors.Is(err, ErrInvalidParent):
+			httputil.Error(w, http.StatusBadRequest, "invalid_parent_id")
+		case errors.Is(err, ErrVersionNotFound):
+			httputil.Error(w, http.StatusNotFound, "version_not_found")
+		default:
+			fail(w, r, err)
+		}
 		return
 	}
 	httputil.JSON(w, http.StatusCreated, NewResponse(created))

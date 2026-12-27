@@ -41,13 +41,12 @@ func makeCut(t *testing.T) *audio_cutter.CutResult {
 	return cut
 }
 
-// makeWave — волна из трёх уровней; тела — их имена, чтобы видеть в бакете,
-// какой уровень куда лёг.
+// makeWave — бинарная волна wave.bin.
 func makeWave() *waveform_generator.Waveform {
-	return &waveform_generator.Waveform{L0: []byte("l0"), L1: []byte("l1-points"), L2: []byte("l2-points-and-more")}
+	return &waveform_generator.Waveform{Data: []byte("wave-points-data")}
 }
 
-// Волна уходит в хранилище вместе с нарезкой: три уровня под префиксом аудио.
+// Волна уходит в хранилище вместе с нарезкой: wave.bin и сегменты под префиксом аудио.
 func TestUpload(t *testing.T) {
 	s3, c := newTestStorage(t)
 	cut := makeCut(t)
@@ -59,9 +58,7 @@ func TestUpload(t *testing.T) {
 	}
 
 	for key, want := range map[string]string{
-		"audio-stream/a-1/l0.bin":      "l0",
-		"audio-stream/a-1/l1.bin":      "l1-points",
-		"audio-stream/a-1/l2.bin":      "l2-points-and-more",
+		"audio-stream/a-1/wave.bin":    "wave-points-data",
 		"audio-stream/a-1/index.m3u8":  "body of index.m3u8",
 		"audio-stream/a-1/init.mp4":    "body of init.mp4",
 		"audio-stream/a-1/seg_000.m4s": "body of seg_000.m4s",
@@ -70,9 +67,9 @@ func TestUpload(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
-	const waveBytes = int64(len("l0") + len("l1-points") + len("l2-points-and-more"))
-	if res.UploadedFiles != 6 || res.TotalBytes != cut.TotalBytes+waveBytes {
-		t.Errorf("result = %d files, %d bytes; want 6 files, %d bytes", res.UploadedFiles, res.TotalBytes, cut.TotalBytes+waveBytes)
+	const waveBytes = int64(len("wave-points-data"))
+	if res.UploadedFiles != 4 || res.TotalBytes != cut.TotalBytes+waveBytes {
+		t.Errorf("result = %d files, %d bytes; want 4 files, %d bytes", res.UploadedFiles, res.TotalBytes, cut.TotalBytes+waveBytes)
 	}
 	if res.ManifestKey != "audio-stream/a-1/index.m3u8" || res.Prefix != "audio-stream/a-1" {
 		t.Errorf("result keys = %q under %q", res.ManifestKey, res.Prefix)
@@ -88,7 +85,7 @@ func TestUploadFailureCleansUp(t *testing.T) {
 		name   string
 		denied string
 	}{
-		{"волна не залилась", "audio-stream/a-1/l2.bin"},
+		{"волна не залилась", "audio-stream/a-1/wave.bin"},
 		{"сегмент не залился", "audio-stream/a-1/seg_000.m4s"},
 		{"манифест не залился", "audio-stream/a-1/index.m3u8"},
 	} {

@@ -38,45 +38,31 @@ var (
 type Version struct {
 	ID            string
 	RoomID        string
-	SlotLabel     string
-	Position      int
+	VersionNumber int
 	DisplayName   string
-	S3OriginalKey string
-	S3StreamKey   *string // ключ плейлиста нарезки; nil, пока нарезки нет
-	DurationMS    *int
 	// Lufs — интегрированная громкость (ITU-R BS.1770) из события ready;
 	// nil, пока нарезки нет или она не удалась.
-	Lufs             *float64
+	Lufs *float64
+	// AllowDownload — владелец разрешил скачивать оригинал; по умолчанию
+	// оригинал доступен только ему.
+	AllowDownload    bool
+	S3OriginalKey    string
+	S3StreamKey      *string // ключ плейлиста нарезки; nil, пока нарезки нет
+	DurationMS       *int
 	FileSizeBytes    int64
 	ProcessingStatus ProcessingStatus
 	AccessStatus     AccessStatus
-	// AllowDownload — владелец разрешил скачивать оригинал; по умолчанию
-	// оригинал доступен только ему.
-	AllowDownload bool
-	CreatedAt     time.Time
+	CreatedAt        time.Time
 }
 
-// maxSlots — физический предел слотов в комнате: метки A..Z (slot_label VARCHAR(8)).
-const maxSlots = 26
+// maxVersions — физический предел версий в одной комнате.
+const maxVersions = 12
 
-// SlotLabel — метка слота по позиции: 1 → "A", 2 → "B", ...
-func SlotLabel(position int) string {
-	return string(rune('A' + position - 1))
-}
-
-// SlotPosition — позиция по метке ("A" → 1); 0 — метка не из этого ряда.
-func SlotPosition(label string) int {
-	if len(label) != 1 || label[0] < 'A' || label[0] > 'Z' {
-		return 0
-	}
-	return int(label[0]-'A') + 1
-}
-
-// versionLimit — сколько слотов доступно пользователю по подписке;
-// неположительный лимит означает «без лимита» и упирается в maxSlots.
+// versionLimit — сколько версий доступно пользователю по подписке;
+// неположительный лимит означает «без лимита» и упирается в maxVersions.
 func versionLimit(sub subscription.Subscription) int {
-	if sub.MaxVersions <= 0 || sub.MaxVersions > maxSlots {
-		return maxSlots
+	if sub.MaxVersions <= 0 || sub.MaxVersions > maxVersions {
+		return maxVersions
 	}
 	return sub.MaxVersions
 }
@@ -85,15 +71,14 @@ func versionLimit(sub subscription.Subscription) int {
 // отдаются ссылками (stream, download).
 type VersionResponse struct {
 	ID               string           `json:"id"`
-	SlotLabel        string           `json:"slot_label"`
-	Position         int              `json:"position"`
+	VersionNumber    int              `json:"version_number"`
 	DisplayName      string           `json:"display_name"`
-	DurationMS       *int             `json:"duration_ms"`
 	Lufs             *float64         `json:"lufs"`
+	AllowDownload    bool             `json:"allow_download"`
+	DurationMS       *int             `json:"duration_ms"`
 	FileSizeBytes    int64            `json:"file_size_bytes"`
 	ProcessingStatus ProcessingStatus `json:"processing_status"`
 	AccessStatus     AccessStatus     `json:"access_status"`
-	AllowDownload    bool             `json:"allow_download"`
 	CreatedAt        time.Time        `json:"created_at"`
 }
 
@@ -101,15 +86,14 @@ type VersionResponse struct {
 func NewVersionResponse(v Version) VersionResponse {
 	return VersionResponse{
 		ID:               v.ID,
-		SlotLabel:        v.SlotLabel,
-		Position:         v.Position,
+		VersionNumber:    v.VersionNumber,
 		DisplayName:      v.DisplayName,
-		DurationMS:       v.DurationMS,
 		Lufs:             v.Lufs,
+		AllowDownload:    v.AllowDownload,
+		DurationMS:       v.DurationMS,
 		FileSizeBytes:    v.FileSizeBytes,
 		ProcessingStatus: v.ProcessingStatus,
 		AccessStatus:     v.AccessStatus,
-		AllowDownload:    v.AllowDownload,
 		CreatedAt:        v.CreatedAt,
 	}
 }

@@ -311,6 +311,7 @@ export function Waveform() {
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
       >
+
         <canvas ref={canvasRef} aria-hidden className="block h-24 w-full" />
       </div>
 

@@ -1,5 +1,40 @@
 import { WaveformLevel, WaveformLevelsMap } from './waveformTypes';
 
+/** Выбирает удобный интервал подписей (в секундах), чтобы между ними было ~75–110 px */
+function getRulerStepSec(pxPerSec: number): { major: number; minor: number; showMs: boolean } {
+    const minPxBetweenLabels = 80;
+    const rawSec = minPxBetweenLabels / Math.max(0.1, pxPerSec);
+
+    const steps = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
+    const major = steps.find((s) => s >= rawSec) ?? 300;
+
+    // Минорные риски между основными подписями
+    let minor = major / 5;
+    if (major === 0.25) minor = 0.05;
+    else if (major === 0.5) minor = 0.1;
+    else if (major === 1) minor = 0.2;
+    else if (major === 2) minor = 0.5;
+    else if (major === 15) minor = 5;
+    else if (major === 30) minor = 5;
+    else if (major === 60) minor = 15;
+    else if (major === 120) minor = 30;
+    else if (major === 300) minor = 60;
+
+    return { major, minor, showMs: major < 1 };
+}
+
+function formatRulerTime(sec: number, showMs: boolean): string {
+    const clamped = Math.max(0, sec);
+    const mins = Math.floor(clamped / 60);
+    const secs = Math.floor(clamped % 60);
+    const mm = String(mins).padStart(2, '0');
+    const ss = String(secs).padStart(2, '0');
+
+    if (!showMs) return `${mm}:${ss}`;
+    const tenths = Math.floor((clamped % 1) * 10);
+    return `${mm}:${ss}.${tenths}`;
+}
+
 export interface RenderWaveformParams {
     ctx: CanvasRenderingContext2D;
     width: number;
@@ -12,8 +47,10 @@ export interface RenderWaveformParams {
 }
 
 function pickBestLevel(levels: WaveformLevelsMap, pxPerSec: number): WaveformLevel | undefined {
-    if (pxPerSec >= 55 && levels.level2) return levels.level2;
-    if (pxPerSec >= 6 && levels.level1) return levels.level1;
+    // На десктопе 30с даёт ~25-30 px/s — для них 10 pps (level1) слишком мало,
+    // поэтому уже с 18 px/s переключаемся на детальный level2 (100 pps).
+    if (pxPerSec >= 18 && levels.level2) return levels.level2;
+    if (pxPerSec >= 4 && levels.level1) return levels.level1;
     return levels.level0 || levels.level1 || levels.level2;
 }
 
@@ -87,27 +124,58 @@ function sampleInterval(
 }
 
 
-function traceSymmetricEnvelope(
+// Компенсация задержки аудио-буфера браузера (~80 мс), чтобы удар в ушах совпадал с пересечением плейхеда
+const AUDIO_LATENCY_SEC = 0.04;
+
+function traceOneSidedEnvelope(
     ctx: CanvasRenderingContext2D,
     xs: Float32Array,
     ys: Float32Array,
     count: number,
-    centerY: number
+    baselineY: number
 ) {
     if (count === 0) return;
     ctx.beginPath();
-    ctx.moveTo(xs[0], centerY - ys[0]);
-    for (let i = 1; i < count; i++) {
-        ctx.lineTo(xs[i], centerY - ys[i]);
+    ctx.moveTo(xs[0], baselineY);
+    for (let i = 0; i < count; i++) {
+        ctx.lineTo(xs[i], baselineY - ys[i]);
     }
+    ctx.lineTo(xs[count - 1], baselineY);
+    ctx.closePath();
+}
+function traceStackedBand(
+    ctx: CanvasRenderingContext2D,
+    xs: Float32Array,
+    bottomYs: Float32Array,
+    topYs: Float32Array,
+    count: number,
+    baselineY: number
+) {
+    if (count <= 0) return;
+
+    ctx.beginPath();
+    // Верхний контур текущего слоя
+    ctx.moveTo(xs[0], baselineY - topYs[0]);
+    for (let i = 1; i < count; i++) {
+        ctx.lineTo(xs[i], baselineY - topYs[i]);
+    }
+    // Нижний контур — ровно по верхушке предыдущего слоя
     for (let i = count - 1; i >= 0; i--) {
-        ctx.lineTo(xs[i], centerY + ys[i]);
+        ctx.lineTo(xs[i], baselineY - bottomYs[i]);
     }
     ctx.closePath();
 }
 
-// Компенсация задержки аудио-буфера браузера (~80 мс), чтобы удар в ушах совпадал с пересечением плейхеда
-const AUDIO_LATENCY_SEC = 0.04;
+function formatCleanTick(sec: number, showMs?: boolean): string {
+    const clamped = Math.max(0, sec);
+    const mins = Math.floor(clamped / 60);
+    const secs = Math.floor(clamped % 60);
+    if (showMs) {
+        const tenths = Math.floor((clamped % 1) * 10);
+        return `${mins}:${String(secs).padStart(2, '0')}.${tenths}`;
+    }
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 export function renderWaveformCanvas({
     ctx,
@@ -117,25 +185,80 @@ export function renderWaveformCanvas({
     currentTime,
     duration,
     pxPerSec,
-    playbackRate,
 }: RenderWaveformParams) {
     ctx.clearRect(0, 0, width, height);
 
+    const rulerHeight = 24;
+    const waveTop = 6;
+    const baselineY = height - rulerHeight;
+    const waveHeight = Math.max(48, baselineY - waveTop);
     const centerX = Math.floor(width / 2);
-    const centerY = Math.floor(height / 2);
-    const maxAmp = centerY - 8;
-
-    // 1. Тонкая горизонтальная ось тишины (0 dB)
-    ctx.fillStyle = 'rgba(17, 24, 39, 0.08)';
-    ctx.fillRect(0, centerY, width, 1);
+    const maxAmp = waveHeight - 6;
 
     const activeLevel = pickBestLevel(levels, pxPerSec);
-    if (activeLevel && activeLevel.data.length >= 5 && duration > 0) {
-        const rate = playbackRate ?? 1;
-        const rawShift = 0.5 / activeLevel.pps + AUDIO_LATENCY_SEC * rate;
-        const visualTime = currentTime <= 0.001 ? 0 : Math.max(0, currentTime - rawShift);
+    const rawShift = activeLevel ? 0.5 / activeLevel.pps + AUDIO_LATENCY_SEC : 0;
+    const visualTime = currentTime <= 0.001 ? 0 : Math.max(0, currentTime - rawShift);
 
-        // Жёсткие пиксельные границы начала (00:00) и конца (duration) трека на экране
+    // 1. Воздушная вертикальная сетка таймингов на фоне волны
+    if (duration > 0 && pxPerSec > 0) {
+        ctx.save();
+
+        const { major, minor, showMs } = getRulerStepSec(pxPerSec);
+        const visibleStartSec = Math.max(0, visualTime - (centerX + 30) / pxPerSec);
+        const visibleEndSec = Math.min(duration, visualTime + (width - centerX + 30) / pxPerSec);
+        const firstTick = Math.floor(visibleStartSec / minor) * minor;
+
+        const bodyFont = typeof document !== 'undefined'
+            ? getComputedStyle(document.body).fontFamily
+            : '"Inter", system-ui, sans-serif';
+
+        ctx.font = `600 11px ${bodyFont}`;
+        if ('fontVariantNumeric' in ctx) {
+            ctx.fontVariantNumeric = 'tabular-nums';
+        }
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        const labelY = baselineY + rulerHeight * 0.52;
+        const fadeZone = 32;
+
+        for (let t = firstTick; t <= visibleEndSec + minor * 0.5; t += minor) {
+            const cleanT = Math.round(t * 1000) / 1000;
+            if (cleanT < 0 || cleanT > duration) continue;
+
+            const x = centerX + (cleanT - visualTime) * pxPerSec;
+            if (x < -30 || x > width + 30) continue;
+
+            const distFromEdge = Math.min(x, width - x);
+            const edgeAlpha = Math.max(0, Math.min(1, distFromEdge / fadeZone));
+            if (edgeAlpha <= 0.01) continue;
+
+            const crispX = Math.round(x) + 0.5;
+            const isMajor = Math.abs(cleanT / major - Math.round(cleanT / major)) < 1e-4;
+
+            if (isMajor) {
+                ctx.strokeStyle = `rgba(99, 102, 241, ${(0.12 * edgeAlpha).toFixed(3)})`;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(crispX, waveTop);
+                ctx.lineTo(crispX, baselineY + 3);
+                ctx.stroke();
+
+                ctx.fillStyle = `rgba(63, 63, 70, ${(0.85 * edgeAlpha).toFixed(3)})`;
+                ctx.fillText(formatCleanTick(cleanT, showMs), x, labelY);
+            } else {
+                ctx.fillStyle = `rgba(161, 161, 170, ${(0.5 * edgeAlpha).toFixed(3)})`;
+                ctx.beginPath();
+                ctx.arc(x, labelY, 1.2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        ctx.restore();
+    }
+
+    // 2. Сочная трёхслойная волна (Mid сзади, Low поверх него — чтобы басы не перекрывались)
+    if (activeLevel && activeLevel.data.length >= 5 && duration > 0 && pxPerSec > 0) {
         const splitX = centerX + 0.5;
         const trackStartX = Math.max(0, splitX - visualTime * pxPerSec);
         const trackEndX = Math.min(width, splitX + (duration - visualTime) * pxPerSec);
@@ -143,109 +266,106 @@ export function renderWaveformCanvas({
         if (trackEndX > trackStartX) {
             ctx.save();
             ctx.beginPath();
-            ctx.rect(trackStartX, 0, trackEndX - trackStartX, height);
+            ctx.rect(trackStartX, waveTop, trackEndX - trackStartX, waveHeight);
             ctx.clip();
 
-            const step = 1;
-            const worldOffsetPx = (visualTime * pxPerSec) % step;
-            const maxCols = Math.ceil(width / step) + 3;
+            const stepPx = 1;
+            const dt = stepPx / pxPerSec;
+            const viewStartT = visualTime - (centerX + 2) / pxPerSec;
+            const viewEndT = visualTime + (width - centerX + 2) / pxPerSec;
+            const firstBucket = Math.floor(viewStartT / dt);
+            const lastBucket = Math.ceil(viewEndT / dt);
+            const maxCols = Math.max(4, lastBucket - firstBucket + 2);
 
             const xs = new Float32Array(maxCols);
-            const peakYs = new Float32Array(maxCols);
-            const rmsYs = new Float32Array(maxCols);
-            const colors: string[] = [];
+            const lowYs = new Float32Array(maxCols);
+            const midYs = new Float32Array(maxCols);
+            const highYs = new Float32Array(maxCols);
 
             let count = 0;
-            const pt = { peak: 0, rms: 0, r: 255, g: 150, b: 20 };
+            const pt = { peak: 0, rms: 0, r: 0, g: 0, b: 0 };
 
-            for (let x = -worldOffsetPx; x <= width + step; x += step) {
-                const tStart = visualTime + (x - centerX) / pxPerSec;
-                const tEnd = visualTime + (x + step - centerX) / pxPerSec;
+            for (let bIdx = firstBucket; bIdx <= lastBucket; bIdx++) {
+                const tStart = bIdx * dt;
+                const tEnd = tStart + dt;
+                const x = centerX + (tStart - visualTime) * pxPerSec;
                 xs[count] = x;
 
                 if (tEnd < 0 || tStart > duration) {
-                    peakYs[count] = 0;
-                    rmsYs[count] = 0;
-                    colors.push('rgb(120, 128, 140)');
+                    lowYs[count] = 0;
+                    midYs[count] = 0;
+                    highYs[count] = 0;
                 } else {
                     sampleInterval(activeLevel, tStart, tEnd, pt);
-                    peakYs[count] = pt.peak > 0 ? Math.max(1, (pt.peak / 255) * maxAmp) : 0;
-                    rmsYs[count] = pt.rms > 0 ? Math.max(0.8, (pt.rms / 255) * maxAmp) : 0;
-                    colors.push(`rgb(${pt.r}, ${pt.g}, ${pt.b})`);
+                    const dbfsAmp = Math.min(1, pt.peak / 255) * maxAmp;
+
+                    if (pt.peak > 0) {
+                        const rawL = Math.max(0, -0.22043 * pt.r - 0.07587 * pt.g + 0.13615 * pt.b);
+                        const rawM = Math.max(0, 0.09122 * pt.r + 0.05531 * pt.g - 0.08288 * pt.b);
+                        const rawH = Math.max(0, 0.01918 * pt.r - 0.00955 * pt.g + 0.01132 * pt.b);
+
+                        // Чуть поднимаем чувствительность Low и снижаем порог до 0.06,
+                        // чтобы мягкий бас тоже чётко проявлялся поверх середины
+                        const wL = rawL * 0.92;
+                        const wM = rawM * 1.25;
+                        const wH = rawH * 0.45;
+
+                        const maxBand = Math.max(1e-4, wL, wM, wH);
+                        const lowNorm = wL / maxBand;
+                        const midNorm = wM / maxBand;
+                        const highNorm = wH / maxBand;
+
+                        const lClean = Math.max(0, (lowNorm - 0.06) / 0.94);
+                        const mClean = Math.max(0, (midNorm - 0.04) / 0.96);
+                        const hClean = Math.max(0, (highNorm - 0.04) / 0.96);
+
+                        midYs[count] = mClean > 0 ? dbfsAmp * Math.pow(mClean, 0.65) : 0;
+                        lowYs[count] = lClean > 0 ? dbfsAmp * 0.88 * Math.pow(lClean, 0.55) : 0;
+                        highYs[count] = hClean > 0 ? dbfsAmp * 0.48 * Math.pow(hClean, 0.65) : 0;
+                    } else {
+                        lowYs[count] = 0;
+                        midYs[count] = 0;
+                        highYs[count] = 0;
+                    }
                 }
                 count++;
             }
 
-            const grad = ctx.createLinearGradient(0, 0, width, 0);
-            for (let i = 0; i < count; i++) {
-                const stop = Math.max(0, Math.min(1, xs[i] / width));
-                grad.addColorStop(stop, colors[i]);
-            }
-
-            // 2. Внешний полупрозрачный слой Peak + тонкая чёткая обводка
-            traceSymmetricEnvelope(ctx, xs, peakYs, count, centerY);
-            ctx.save();
-            ctx.globalAlpha = 0.28;
-            ctx.fillStyle = grad;
+            // 1. Задний слой: Mid — сочный электрик-индиго (общий контур середины)
+            traceOneSidedEnvelope(ctx, xs, midYs, count, baselineY);
+            ctx.fillStyle = '#4F46E5';
             ctx.fill();
-            ctx.globalAlpha = 0.58;
-            ctx.lineWidth = pxPerSec < 5 ? 0.75 : 1.1;
-            ctx.lineJoin = 'round';
-            ctx.strokeStyle = grad;
-            ctx.stroke();
-            ctx.restore();
 
-            // 3. Внутреннее плотное ядро RMS
-            traceSymmetricEnvelope(ctx, xs, rmsYs, count, centerY);
-            ctx.save();
-            ctx.globalAlpha = 0.96;
-            ctx.fillStyle = grad;
+            // 2. Средний слой поверх Mid: Low — глубокий насыщенный индиго (бас всегда на виду!)
+            traceOneSidedEnvelope(ctx, xs, lowYs, count, baselineY);
+            ctx.fillStyle = '#312E81';
             ctx.fill();
-            ctx.restore();
 
-            // 4. Непроигранная часть строго справа от тонкой иглы плейхеда
-            if (splitX < width) {
-                ctx.save();
-                ctx.beginPath();
-                ctx.rect(splitX, 0, width - splitX, height);
-                ctx.clip();
-                ctx.globalCompositeOperation = 'source-atop';
-                ctx.fillStyle = 'rgba(248, 249, 250, 0.72)';
-                ctx.fillRect(splitX, 0, width - splitX, height);
-                ctx.restore();
-            }
+            // 3. Передний слой у основания: High — яркий бирюзово-изумрудный акцент
+            traceOneSidedEnvelope(ctx, xs, highYs, count, baselineY);
+            ctx.fillStyle = '#10B981';
+            ctx.fill();
 
             ctx.restore();
         }
     }
 
-
-    // 5. Тонкая ось плейхеда + аккуратные микро-треугольники сверху и снизу
+    // 3. Яркий акцентный плейхед с ромбом-маркером сверху
     ctx.save();
-    ctx.fillStyle = 'rgba(55, 65, 81, 0.78)';
-    ctx.strokeStyle = 'rgba(55, 65, 81, 0.55)';
-    ctx.lineWidth = 1;
+    const crispX = Math.round(centerX) + 0.5;
+    const headTop = waveTop;
 
-    // Вертикальная нить между стрелочками
+    ctx.strokeStyle = '#4F46E5';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(centerX, 8);
-    ctx.lineTo(centerX, height - 8);
+    ctx.moveTo(crispX, headTop + 5);
+    ctx.lineTo(crispX, baselineY + 2);
     ctx.stroke();
 
-    // Верхний указатель (остриём вниз)
+    ctx.fillStyle = '#4F46E5';
     ctx.beginPath();
-    ctx.moveTo(centerX - 4, 2);
-    ctx.lineTo(centerX + 4, 2);
-    ctx.lineTo(centerX, 8);
-    ctx.closePath();
+    ctx.roundRect(crispX - 3, headTop, 6, 8, 2);
     ctx.fill();
 
-    // Нижний указатель (остриём вверх)
-    ctx.beginPath();
-    ctx.moveTo(centerX - 4, height - 2);
-    ctx.lineTo(centerX + 4, height - 2);
-    ctx.lineTo(centerX, height - 8);
-    ctx.closePath();
-    ctx.fill();
     ctx.restore();
 }

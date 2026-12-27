@@ -311,15 +311,13 @@ func (h *VersionHandler) confirmError(w http.ResponseWriter, r *http.Request, er
 	httputil.Error(w, status, code)
 }
 
-// versionUpdateRequest — тело PATCH /api/rooms/{room_id}/versions/{version_id}.
 type versionUpdateRequest struct {
-	DisplayName *string `json:"display_name"`
-	SlotLabel   *string `json:"slot_label"` // новый слот ("B"); если занят, версии меняются местами
-	// AllowDownload — разрешить гостям скачивать оригинал (по умолчанию запрещено).
-	AllowDownload *bool `json:"allow_download"`
+	DisplayName   *string `json:"display_name"`
+	VersionNumber *int    `json:"version_number"`
+	AllowDownload *bool   `json:"allow_download"`
 }
 
-// update меняет настройки версии: имя, слот и разрешение на скачивание.
+// update меняет настройки версии: имя, порядковый номер и разрешение на скачивание.
 func (h *VersionHandler) update(w http.ResponseWriter, r *http.Request) {
 	userID, ok := ownerID(w, r)
 	if !ok {
@@ -338,7 +336,7 @@ func (h *VersionHandler) update(w http.ResponseWriter, r *http.Request) {
 	if !httputil.Decode(w, r, &req) {
 		return
 	}
-	if req.DisplayName == nil && req.SlotLabel == nil && req.AllowDownload == nil {
+	if req.DisplayName == nil && req.VersionNumber == nil && req.AllowDownload == nil {
 		httputil.Error(w, http.StatusBadRequest, "empty_patch")
 		return
 	}
@@ -351,18 +349,18 @@ func (h *VersionHandler) update(w http.ResponseWriter, r *http.Request) {
 		}
 		patch.DisplayName = &name
 	}
-	if req.SlotLabel != nil {
+	if req.VersionNumber != nil {
 		sub, err := h.subs.Ensure(r.Context(), userID)
 		if err != nil {
 			fail(w, r, err)
 			return
 		}
-		// Слот за пределами лимита тарифа не выдаём: на Free только A и B.
-		if SlotPosition(*req.SlotLabel) == 0 || SlotPosition(*req.SlotLabel) > versionLimit(sub) {
-			httputil.Error(w, http.StatusBadRequest, "invalid_slot")
+		// Номер версии за пределами лимита тарифа не выдаём.
+		if *req.VersionNumber < 1 || *req.VersionNumber > versionLimit(sub) {
+			httputil.Error(w, http.StatusBadRequest, "invalid_version_number")
 			return
 		}
-		patch.SlotLabel = req.SlotLabel
+		patch.VersionNumber = req.VersionNumber
 	}
 
 	v, err := h.versions.Update(r.Context(), rm.ID, versionID, patch)

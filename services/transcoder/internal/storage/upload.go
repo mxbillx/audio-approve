@@ -85,28 +85,15 @@ func Upload(ctx context.Context, c *pkgstorage.Client, prefix string, cut *audio
 	return res, nil
 }
 
-// putWaveform заливает три уровня волны — <prefix>/l0.bin, l1.bin, l2.bin —
-// и пополняет uploaded их ключами до попытки заливки (см. uploadMedia).
-// Волна маленькая (до мегабайта на 30 минут трека) и лежит в памяти:
-// заливается по очереди. Возвращает число байт.
+// putWaveform заливает файл волны <prefix>/wave.bin и пополняет uploaded
+// его ключом до попытки заливки (см. uploadMedia). Возвращает число байт.
 func putWaveform(ctx context.Context, c *pkgstorage.Client, prefix string, wave *waveform_generator.Waveform, uploaded *[]string) (int, error) {
-	total := 0
-	for _, level := range []struct {
-		name string
-		data []byte
-	}{
-		{"l0.bin", wave.L0},
-		{"l1.bin", wave.L1},
-		{"l2.bin", wave.L2},
-	} {
-		key := objectKey(prefix, level.name)
-		*uploaded = append(*uploaded, key)
-		if err := putBytes(ctx, c, key, level.data); err != nil {
-			return total, err
-		}
-		total += len(level.data)
+	key := objectKey(prefix, "wave.bin")
+	*uploaded = append(*uploaded, key)
+	if err := putBytes(ctx, c, key, wave.Data); err != nil {
+		return 0, err
 	}
-	return total, nil
+	return len(wave.Data), nil
 }
 
 // uploadMedia параллельно заливает медиа-файлы с ограничением
