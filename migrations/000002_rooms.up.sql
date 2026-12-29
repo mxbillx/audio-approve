@@ -55,7 +55,7 @@ CREATE TABLE rooms.audio_versions (
     version_number      SMALLINT NOT NULL,   -- 1, 2, 3, 4, 5
     display_name        VARCHAR(255) NOT NULL,
     lufs REAL NULL,
-    allow_download BOOLEAN NOT NULL DEFAULT FALSE
+    allow_download BOOLEAN NOT NULL DEFAULT FALSE,
     s3_original_key     TEXT NOT NULL,
     s3_stream_key       TEXT NULL,
     duration_ms         INT NULL CHECK (duration_ms IS NULL OR (duration_ms > 0 AND duration_ms <= 7200000)),
@@ -69,16 +69,11 @@ CREATE TABLE rooms.audio_versions (
     deleted_at          TIMESTAMPTZ NULL
 );
 
--- Защита от дублей слотов (A, B, C...) в одной живой комнате
-CREATE UNIQUE INDEX uq_audio_versions_room_slot
-    ON rooms.audio_versions (room_id, slot_label)
+-- Защита от дублей номеров версий (1, 2, 3...) в одной живой комнате и быстрая сортировка по порядку
+CREATE UNIQUE INDEX uq_audio_versions_room_number
+    ON rooms.audio_versions (room_id, version_number)
     WHERE deleted_at IS NULL;
-
--- Быстрая сортировка кнопок A/B/C/D/E в плеере
-CREATE INDEX idx_audio_versions_room_pos
-    ON rooms.audio_versions (room_id, position)
-    WHERE deleted_at IS NULL;
-
+    
 -- Индекс для крона, который удаляет просроченные замороженные файлы из S3
 CREATE INDEX idx_audio_versions_delete_scheduled
     ON rooms.audio_versions (delete_scheduled_at)
@@ -94,7 +89,8 @@ CREATE TABLE rooms.audio_comments (
     guest_name   VARCHAR(100) NULL,
     timestamp_ms INT NOT NULL CHECK (timestamp_ms >= 0),
     body         TEXT NOT NULL CHECK (length(trim(body)) > 0),
-    is_resolved  BOOLEAN NOT NULL DEFAULT FALSE,
+    status VARCHAR(20) NOT NULL DEFAULT 'open'
+       CHECK (status IN ('open', 'in_progress', 'resolved', 'on_hold', 'rejected')),
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

@@ -1,6 +1,6 @@
 // Package storage — общий S3-клиент монорепо: подключение к
 // S3-совместимому хранилищу (локально SeaweedFS, в проде Object Storage
-// Cloud.ru), ожидание бакета и его создание для локальной разработки.
+// Cloud.ru), ожидание бакета, его создание и CORS для локальной разработки.
 // Что именно заливать (HLS-нарезка, аватарки, ...) — решает каждый сервис
 // в своём internal, используя Client как низкоуровневый транспорт.
 package storage
@@ -8,10 +8,12 @@ package storage
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"time"
 
 	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/cors"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
 	"github.com/mxbillx/audio-approve/pkg/config"
@@ -54,6 +56,12 @@ func New(ctx context.Context, cfg config.S3Config) (*Client, error) {
 		}
 	}
 
+	// Автосоздание бакета включено только в локальной разработке — по нему
+	// и узнаём, что перед нами SeaweedFS, который нужно подготовить для браузера.
+	if cfg.AutoCreateBucket {
+		ensureDevCors(ctx, mc, cfg.Bucket)
+	}
+
 	// Без публичного адреса presigned URL подписывает тот же клиент.
 	presign := mc
 	if cfg.PublicEndpoint != "" {
@@ -62,6 +70,36 @@ func New(ctx context.Context, cfg config.S3Config) (*Client, error) {
 		}
 	}
 	return &Client{MC: mc, Bucket: cfg.Bucket, Presign: presign}, nil
+}
+
+// devCors — CORS локального бакета: фронт кладёт файлы в S3 напрямую из
+// браузера по presigned URL (localhost:3000 → 127.0.0.1:8333), а cross-origin
+// запрос браузер не шлёт без этих заголовков. В проде CORS бакета
+// настраивается в панели Object Storage, из кода его не трогаем.
+var devCors = cors.NewConfig([]cors.Rule{{
+	AllowedOrigin: []string{"http://localhost:3000", "http://127.0.0.1:3000"},
+	AllowedMethod: []string{"GET", "PUT", "POST", "HEAD"},
+	AllowedHeader: []string{"*"},
+	ExposeHeader:  []string{"ETag"},
+	MaxAgeSeconds: 3600,
+}})
+
+// ensureDevCors применяет CORS к бакету локального SeaweedFS. Настройка
+// необязательная: не помешает сервису стартовать, если хранилище её не
+// поддерживает (NotImplemented) или отказало, — без CORS падают только
+// загрузки из браузера, о чём и предупреждаем в лог.
+func ensureDevCors(ctx context.Context, mc *minio.Client, bucket string) {
+	err := mc.SetBucketCors(ctx, bucket, devCors)
+	if err == nil {
+		return
+	}
+	// Строка ошибки minio — только Message; код и статус (NotImplemented, 501)
+	// говорят, хранилище не умеет CORS или отказало в правах.
+	reason := err.Error()
+	if e := minio.ToErrorResponse(err); e.Code != "" {
+		reason = fmt.Sprintf("%s (HTTP %d): %s", e.Code, e.StatusCode, e.Message)
+	}
+	log.Printf("storage: set cors on bucket %q: %s (browser uploads will be blocked by CORS)", bucket, reason)
 }
 
 // newClient собирает minio-клиента для адреса хранилища endpoint.

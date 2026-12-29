@@ -37,7 +37,7 @@ export function RoomsList({ rooms, isLoading, onCreateClick, onSelectRoom }: Pro
                 <div className="flex flex-col items-center gap-3 rounded-[10px] border border-dashed border-white/15 bg-bg px-4 py-10 text-center">
                     <p className="text-sm text-ink">Пока нет ни одной комнаты</p>
                     <p className="max-w-xs text-xs text-faint">
-                        Создайте первую комнату, чтобы загрузить версии трека и поделиться ссылкой.
+                        Создайте первую комнату, чтобы загрузить версии и поделиться ссылкой.
                     </p>
                     <Button onClick={onCreateClick} className="mt-1">
                         <FolderPlus className="size-4" />

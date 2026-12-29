@@ -1,21 +1,21 @@
-import { cn } from "@/shared/lib/cn";
-
-type SectionHeadingProps = {
+type Props = {
   eyebrow: string;
   title: string;
-  text?: string;
-  className?: string;
+  text: string;
 };
 
-// SectionHeading — шапка секции: надзаголовок моноширинным, заголовок, пояснение.
-export function SectionHeading({ eyebrow, title, text, className }: SectionHeadingProps) {
+export function SectionHeading({ eyebrow, title, text }: Props) {
   return (
-    <div className={cn("max-w-2xl", className)}>
-      <p className="font-mono text-sm text-accent">{eyebrow}</p>
-      <h2 className="mt-4 font-display text-3xl font-semibold leading-tight tracking-tight text-balance sm:text-[40px]">
+    <div className="max-w-2xl">
+      <p className="font-sans text-[11px] font-bold uppercase tracking-[0.08em] text-terracotta">
+        {eyebrow}
+      </p>
+      <h2 className="mt-2 font-sans text-[28px] font-bold leading-[1.12] tracking-tight text-ink sm:text-[36px]">
         {title}
       </h2>
-      {text && <p className="mt-5 text-lg leading-relaxed text-muted">{text}</p>}
+      <p className="mt-3 text-[15px] leading-relaxed text-faint sm:text-[16px]">
+        {text}
+      </p>
     </div>
   );
 }

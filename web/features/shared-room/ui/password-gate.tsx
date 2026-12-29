@@ -1,59 +1,84 @@
-import { useState, type FormEvent } from "react";
+"use client";
+
+import { useState, type SubmitEvent } from "react";
 import { Lock } from "lucide-react";
-import { Button } from "@/shared/components/button";
+import { ApiError } from "@/shared/api/api-error";
+import { Button } from "@/shared/components/mobile/button";
+import { ErrorNote } from "@/shared/components/mobile/error-note";
+import { PasswordInput } from "@/shared/components/mobile/password-input";
+import { useUnlockSharedRoomMutation } from "../api/queries";
+import { mapUnlockError } from "../model/errors";
+import { useSharedRoomStore } from "../model/use-shared-room-store";
 
 type Props = {
-    isSubmitting: boolean;
-    error?: string;
-    onSubmit: (password: string) => Promise<void>;
+    slug: string;
 };
 
-export function PasswordGate({ isSubmitting, error, onSubmit }: Props) {
+export function PasswordGate({ slug }: Props) {
     const [password, setPassword] = useState("");
 
-    const handleSubmit = async (e: FormEvent) => {
+    const unlockError = useSharedRoomStore((s) => s.unlockErrorBySlug[slug]);
+    const setGuestToken = useSharedRoomStore((s) => s.setGuestToken);
+    const clearGuestToken = useSharedRoomStore((s) => s.clearGuestToken);
+    const setUnlockError = useSharedRoomStore((s) => s.setUnlockError);
+
+    const unlockMutation = useUnlockSharedRoomMutation(slug);
+
+    const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
         e.preventDefault();
         if (!password.trim()) return;
-        await onSubmit(password);
+
+        setUnlockError(slug, undefined);
+        try {
+            const res = await unlockMutation.mutateAsync({ password });
+            setGuestToken(slug, res.guest_token, res.expires_in);
+        } catch (err) {
+            if (err instanceof ApiError && err.code === "password_not_required") {
+                clearGuestToken(slug);
+                return;
+            }
+            setUnlockError(slug, mapUnlockError(err));
+        }
     };
 
     return (
-        <div className="mx-auto flex min-h-[70vh] w-full max-w-sm flex-col justify-center px-4">
+        <div className="flex min-h-dvh flex-col justify-center bg-bg px-5 py-8 text-ink">
             <form
                 onSubmit={handleSubmit}
-                className="flex flex-col gap-4 rounded-2xl border border-line bg-panel p-6 shadow-xs"
+                className="mx-auto flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-line bg-panel/75 p-6"
             >
-                <div className="flex size-10 items-center justify-center rounded-xl bg-panel-2 text-ink">
+                <div className="flex size-10 items-center justify-center rounded-xl bg-player text-accent">
                     <Lock className="size-4" />
                 </div>
 
                 <div>
-                    <h1 className="text-base font-medium text-ink">Комната защищена паролем</h1>
-                    <p className="mt-1 text-xs leading-relaxed text-faint">
+                    <h1 className="font-sans text-[20px] font-bold tracking-tight text-ink">
+                        Комната защищена паролем
+                    </h1>
+                    <p className="mt-1 text-[13px] leading-relaxed text-faint">
                         Введите пароль, который передал автор трека, чтобы открыть прослушивание.
                     </p>
                 </div>
 
-                <input
-                    type="password"
+                <PasswordInput
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Пароль комнаты"
                     autoFocus
-                    disabled={isSubmitting}
-                    className="h-10 rounded-[10px] border border-line bg-bg px-3 text-sm text-ink placeholder:text-faint/60 focus:border-ink focus:outline-none"
+                    disabled={unlockMutation.isPending}
                 />
 
-                {error && <p className="text-xs text-red-600">{error}</p>}
+                {unlockError && <ErrorNote text={unlockError} />}
 
-                <Button type="submit" disabled={isSubmitting || !password.trim()} className="w-full">
-                    {isUnlockingLabel(isSubmitting)}
+                <Button
+                    type="submit"
+                    size="md"
+                    disabled={unlockMutation.isPending || !password.trim()}
+                    className="mt-1 w-full"
+                >
+                    {unlockMutation.isPending ? "Проверяем..." : "Войти в комнату"}
                 </Button>
             </form>
         </div>
     );
-}
-
-function isUnlockingLabel(loading: boolean) {
-    return loading ? "Проверяем..." : "Войти в комнату";
 }

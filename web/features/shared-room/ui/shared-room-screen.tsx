@@ -4,7 +4,12 @@ import Link from "next/link";
 import { Disc3, Snowflake } from "lucide-react";
 import { routes } from "@/shared/config/routes";
 import { Button } from "@/shared/components/button";
-import { useSharedRoom } from "../model/use-shared-room";
+import { useSharedRoomQuery } from "../api/queries";
+import {
+    readGuestToken,
+    resolveSharedRoomState,
+    useSharedRoomStore,
+} from "../model/use-shared-room-store";
 import { PasswordGate } from "./password-gate";
 
 type Props = {
@@ -12,7 +17,16 @@ type Props = {
 };
 
 export function SharedRoomScreen({ slug }: Props) {
-    const { state, isUnlocking, submitPassword, retry } = useSharedRoom(slug);
+    const tokenInStore = useSharedRoomStore((s) => s.tokensBySlug[slug]);
+    const guestToken = tokenInStore !== undefined ? tokenInStore : readGuestToken(slug);
+
+    const roomQuery = useSharedRoomQuery(slug, guestToken);
+
+    const state = resolveSharedRoomState({
+        data: roomQuery.data,
+        error: roomQuery.error,
+        isLoading: roomQuery.isLoading,
+    });
 
     if (state.status === "loading") {
         return (
@@ -23,13 +37,7 @@ export function SharedRoomScreen({ slug }: Props) {
     }
 
     if (state.status === "password_required") {
-        return (
-            <PasswordGate
-                isSubmitting={isUnlocking}
-                error={state.error}
-                onSubmit={submitPassword}
-            />
-        );
+        return <PasswordGate slug={slug} />;
     }
 
     if (state.status === "frozen") {
@@ -67,7 +75,7 @@ export function SharedRoomScreen({ slug }: Props) {
         return (
             <div className="mx-auto flex min-h-[70vh] w-full max-w-sm flex-col items-center justify-center gap-3 px-4 text-center">
                 <p className="text-sm text-ink">{state.message}</p>
-                <Button variant="ghost" onClick={retry}>
+                <Button variant="ghost" onClick={() => void roomQuery.refetch()}>
                     Повторить
                 </Button>
             </div>
@@ -95,7 +103,7 @@ export function SharedRoomScreen({ slug }: Props) {
             {room.versions.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line bg-panel px-4 py-14 text-center">
                     <Disc3 className="size-6 text-faint" />
-                    <p className="text-sm font-medium text-ink">Автор ещё не загрузил версии трека</p>
+                    <p className="text-sm font-medium text-ink">Автор ещё не загрузил версии</p>
                     <p className="max-w-xs text-xs text-faint">
                         Обновите страницу чуть позже — здесь появится плеер с волной и комментариями.
                     </p>
@@ -108,7 +116,7 @@ export function SharedRoomScreen({ slug }: Props) {
                             className="flex items-center justify-between rounded-[10px] border border-line bg-panel px-4 py-3 text-sm"
                         >
                             <span className="font-mono text-ink">
-                                [{v.position}] {v.display_name || v.slot_label}
+                                [V.{String(v.version_number).padStart(2, "0")}] {v.display_name}
                             </span>
                             <span className="font-mono text-xs text-faint">{v.processing_status}</span>
                         </div>

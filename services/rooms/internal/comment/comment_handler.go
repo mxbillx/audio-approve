@@ -25,8 +25,8 @@ const (
 )
 
 // Handler — эндпоинты фичи. Список и добавление идут по ссылке комнаты
-// («Public / Auth»: гость или авторизованный пользователь); отметить правку
-// и удалить — владельцу комнаты (защищены access-токеном).
+// («Public / Auth»: гость или авторизованный пользователь); сменить статус
+// правки и удалить — владельцу комнаты (защищены access-токеном).
 type Handler struct {
 	rooms    *room.Repository
 	versions *room.VersionRepository
@@ -43,7 +43,7 @@ func NewHandler(rooms *room.Repository, versions *room.VersionRepository, access
 func (h *Handler) Register(api *router.Group) {
 	api.Optional("GET", "/s/{share_slug}/comments", h.list)
 	api.Optional("POST", "/s/{share_slug}/comments", h.create)
-	api.HandleFunc("PATCH", "/rooms/{room_id}/comments/{comment_id}/resolve", h.resolve)
+	api.HandleFunc("PATCH", "/rooms/{room_id}/comments/{comment_id}/status", h.setStatus)
 	api.HandleFunc("DELETE", "/rooms/{room_id}/comments/{comment_id}", h.delete)
 }
 
@@ -196,13 +196,13 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusCreated, NewResponse(created))
 }
 
-// resolveRequest — тело PATCH /api/rooms/{room_id}/comments/{comment_id}/resolve.
-type resolveRequest struct {
-	IsResolved *bool `json:"is_resolved"`
+// setStatusRequest — тело PATCH /api/rooms/{room_id}/comments/{comment_id}/status.
+type setStatusRequest struct {
+	Status Status `json:"status"`
 }
 
-// resolve отмечает правку выполненной или возвращает её в открытые.
-func (h *Handler) resolve(w http.ResponseWriter, r *http.Request) {
+// setStatus меняет статус корневой правки (open, in_progress, resolved, on_hold).
+func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.owner(w, r)
 	if !ok {
 		return
@@ -216,22 +216,29 @@ func (h *Handler) resolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req resolveRequest
+	var req setStatusRequest
 	if !httputil.Decode(w, r, &req) {
 		return
 	}
-	if req.IsResolved == nil {
-		httputil.Error(w, http.StatusBadRequest, "is_resolved_required")
+	if req.Status == "" {
+		httputil.Error(w, http.StatusBadRequest, "status_required")
+		return
+	}
+	if !req.Status.IsValid() {
+		httputil.Error(w, http.StatusBadRequest, "invalid_status")
 		return
 	}
 
-	updated, err := h.comments.SetResolved(r.Context(), commentID, rm.ID, *req.IsResolved)
+	updated, err := h.comments.SetStatus(r.Context(), commentID, rm.ID, req.Status)
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+		switch {
+		case errors.Is(err, ErrNotFound):
 			httputil.Error(w, http.StatusNotFound, "comment_not_found")
-			return
+		case errors.Is(err, ErrInvalidStatus):
+			httputil.Error(w, http.StatusBadRequest, "invalid_status")
+		default:
+			fail(w, r, err)
 		}
-		fail(w, r, err)
 		return
 	}
 	httputil.JSON(w, http.StatusOK, NewResponse(updated))

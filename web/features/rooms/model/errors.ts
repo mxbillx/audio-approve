@@ -1,7 +1,9 @@
 const ROOM_ERROR_MESSAGES: Record<string, string> = {
     invalid_title: "Введите корректное название комнаты",
+    invalid_room_id: "Некорректный идентификатор проекта",
     password_required: "Для комнаты с паролем нужно задать пароль",
     quota_exceeded: "Достигнут лимит комнат на текущем тарифе",
+    room_limit_reached: "Достигнут лимит комнат на текущем тарифе",
     room_not_found: "Комната не найдена или была удалена",
     forbidden: "Нет доступа к этой комнате",
 };

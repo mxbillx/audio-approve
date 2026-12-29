@@ -19,9 +19,9 @@ var (
 )
 
 // Columns — колонки rooms.audio_comments в порядке полей Comment.
-const Columns = `id, room_id, version_id, parent_id, author_id, guest_name, timestamp_ms, body, is_resolved, created_at`
+const Columns = `id, room_id, version_id, parent_id, author_id, guest_name, timestamp_ms, body, status, created_at`
 
-const prefixedColumns = `c.id, c.room_id, c.version_id, c.parent_id, c.author_id, c.guest_name, c.timestamp_ms, c.body, c.is_resolved, c.created_at`
+const prefixedColumns = `c.id, c.room_id, c.version_id, c.parent_id, c.author_id, c.guest_name, c.timestamp_ms, c.body, c.status, c.created_at`
 
 // Repository — таблица rooms.audio_comments в Postgres.
 type Repository struct {
@@ -101,13 +101,16 @@ func (r *Repository) Create(ctx context.Context, c Comment) (Comment, error) {
 	return created, err
 }
 
-// SetResolved отмечает корневую правку выполненной или возвращает её в открытые.
-func (r *Repository) SetResolved(ctx context.Context, id, roomID string, resolved bool) (Comment, error) {
+// SetStatus меняет статус корневой правки (open, in_progress, resolved, on_hold).
+func (r *Repository) SetStatus(ctx context.Context, id, roomID string, status Status) (Comment, error) {
+	if !status.IsValid() {
+		return Comment{}, ErrInvalidStatus
+	}
 	const q = `UPDATE rooms.audio_comments
-		SET is_resolved = $3
+		SET status = $3
 		WHERE id = $1 AND room_id = $2 AND parent_id IS NULL
 		RETURNING ` + Columns
-	return ScanRow(r.pool.QueryRow(ctx, q, id, roomID, resolved))
+	return ScanRow(r.pool.QueryRow(ctx, q, id, roomID, status))
 }
 
 // Delete удаляет комментарий (если удаляется корневой — ответы уйдут по ON DELETE CASCADE).
@@ -132,7 +135,7 @@ func ScanRow(row pgx.Row) (Comment, error) {
 	var c Comment
 	err := row.Scan(
 		&c.ID, &c.RoomID, &c.VersionID, &c.ParentID,
-		&c.AuthorID, &c.GuestName, &c.TimestampMS, &c.Body, &c.IsResolved, &c.CreatedAt,
+		&c.AuthorID, &c.GuestName, &c.TimestampMS, &c.Body, &c.Status, &c.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Comment{}, ErrNotFound

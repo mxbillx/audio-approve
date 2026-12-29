@@ -8,8 +8,7 @@ const apiAuthOrigin = process.env.API_AUTH_ORIGIN ?? "http://127.0.0.1:8082";
 const apiOrigin = process.env.API_ORIGIN ?? "http://127.0.0.1:8084";
 
 const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
+  cacheComponents: false,
   // Dev-ресурсы (HMR, React) по умолчанию блокируются для всех хостов, кроме
   // localhost. 127.0.0.1 — тот же сервер, но другой origin: без этой строки
   // страница открывается «мёртвой» — без hydration, формы уходят нативным GET.

@@ -1,48 +1,48 @@
-import { CloudUpload, Link2, MessageSquareDot } from "lucide-react";
 import { Container } from "@/shared/components/container";
 import { SectionHeading } from "@/shared/components/section-heading";
 
-const steps = [
+const STEPS = [
   {
     number: "01",
-    Icon: CloudUpload,
-    title: "Загрузите трек",
-    text: "Создайте комнату и загрузите версию. Волна и громкость в LUFS появятся сами.",
+    title: "Загрузите версию трека",
+    text: "Создайте комнату и залейте WAV или MP3. Мы автоматически нарежем поток, построим волну и посчитаем LUFS.",
   },
   {
     number: "02",
-    Icon: Link2,
-    title: "Отправьте ссылку",
-    text: "Открытую или с паролем. Гость откроет её в браузере, без регистрации.",
+    title: "Отправьте защищённую ссылку",
+    text: "Передайте ссылку артисту или заказчику. Плеер одинаково удобно работает на телефоне и на десктопе без установки приложений.",
   },
   {
     number: "03",
-    Icon: MessageSquareDot,
-    title: "Правки по секундам",
-    text: "Комментарий привязан к моменту трека. Решённые отметьте галочкой, новую версию грузите в следующий слот.",
+    title: "Пройдитесь по правкам и залейте V.02",
+    text: "Кликайте по маркерам на волне, отмечайте решённые замечания и загружайте обновлённый микс в ту же комнату.",
   },
 ];
 
-// HowItWorks — три шага от загрузки до правок.
 export function HowItWorks() {
   return (
-    <section id="how" className="border-t border-white/6 py-20 lg:py-28">
+    <section id="how" className="border-t border-line bg-bg py-20 lg:py-28">
       <Container>
         <SectionHeading
-          eyebrow="Как это работает"
-          title="Три шага до согласования"
-          text="Клиенту не нужен аккаунт — только ссылка."
+          eyebrow="Процесс"
+          title="Три шага от чернового микса до релиза"
+          text="Простой рабочий цикл, который экономит часы созвонов и переписок."
         />
 
         <ol className="mt-12 grid gap-5 md:grid-cols-3">
-          {steps.map(({ number, Icon, title, text }) => (
-            <li key={number} className="rounded-2xl border border-white/[0.08] bg-panel p-6 transition-colors hover:border-white/20">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-sm text-muted">{number}</span>
-                <Icon className="size-5 text-muted" />
-              </div>
-              <h3 className="mt-8 font-display text-xl font-semibold">{title}</h3>
-              <p className="mt-3 leading-relaxed text-muted">{text}</p>
+          {STEPS.map(({ number, title, text }) => (
+            <li
+              key={number}
+              className="rounded-3xl border border-line bg-panel/50 p-7"
+            >
+              <span className="inline-flex rounded-md bg-bg px-2.5 py-1 font-mono text-[12px] font-bold tabular-nums text-terracotta">
+                {number}
+              </span>
+
+              <h3 className="mt-7 font-sans text-[18px] font-bold tracking-tight text-ink">
+                {title}
+              </h3>
+              <p className="mt-2.5 text-[14px] leading-relaxed text-faint">{text}</p>
             </li>
           ))}
         </ol>

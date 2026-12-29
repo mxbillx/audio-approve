@@ -108,3 +108,8 @@ api.configure({
   refresh: refreshSession,
   onSessionEnd: endSession,
 });
+
+// Запускаем тихое восстановление сессии один раз при загрузке модуля в браузере
+if (typeof window !== "undefined") {
+  void restoreSession();
+}

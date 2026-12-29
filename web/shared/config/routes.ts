@@ -1,6 +1,12 @@
 export const routes = {
     home: () => "/",
-    roomShare: (slug: string) => `/s/${encodeURIComponent(slug)}`,
+    login: () => "/login",
+    rooms: () => "/rooms",
+    roomCreate: () => "/rooms/new",
+    roomDetail: (roomId: string) => `/rooms/${encodeURIComponent(roomId)}`,
+    roomEdit: (roomId: string) => `/rooms/${encodeURIComponent(roomId)}/edit`,
+    roomShare: (slug: string) => `/rooms/s/${encodeURIComponent(slug)}`,
+    settings: () => '/settings'
 } as const;
 
 export function buildAbsoluteUrl(path: string): string {

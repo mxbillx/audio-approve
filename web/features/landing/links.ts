@@ -1,6 +1,5 @@
 // Маршруты, которых ещё нет: страницы входа и регистрации — следующий шаг фронта.
 export const links = {
-  login: "/login",
+  login: "/rooms",
   player: "/player",
-  signup: "/signup",
 } as const;

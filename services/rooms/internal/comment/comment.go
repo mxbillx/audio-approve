@@ -1,6 +1,6 @@
 // Package comment — фича таймкод-комментариев: таблица rooms.audio_comments.
 // Гости пишут по ссылке комнаты (guest_name), авторизованные — с author_id из
-// access-токена; отметить правку выполненной и удалить — владельцу комнаты.
+// access-токена; менять статус правки и удалять — владельцу комнаты.
 package comment
 
 import (
@@ -18,6 +18,26 @@ const (
 	MaxGuestNameLen = 100
 )
 
+// Status — статус обработки корневой правки.
+type Status string
+
+const (
+	StatusOpen       Status = "open"
+	StatusInProgress Status = "in_progress"
+	StatusResolved   Status = "resolved"
+	StatusOnHold     Status = "on_hold"
+)
+
+// IsValid проверяет, входит ли значение в список разрешённых статусов.
+func (s Status) IsValid() bool {
+	switch s {
+	case StatusOpen, StatusInProgress, StatusResolved, StatusOnHold:
+		return true
+	default:
+		return false
+	}
+}
+
 // Comment — строка rooms.audio_comments.
 type Comment struct {
 	ID          string
@@ -28,13 +48,16 @@ type Comment struct {
 	GuestName   *string // ...или гость по ссылке
 	TimestampMS int
 	Body        string
-	IsResolved  bool
+	Status      Status
 	CreatedAt   time.Time
 }
 
 // ErrNotFound — комментария нет в этой комнате (или удалять его этому
 // пользователю нельзя — чужое от отсутствующего не отличаем).
 var ErrNotFound = errors.New("comment not found")
+
+// ErrInvalidStatus — передан неподдерживаемый статус комментария.
+var ErrInvalidStatus = errors.New("invalid comment status")
 
 // NormalizeBody обрезает пробелы по краям и проверяет длину. Переводы строк
 // разрешены — комментарий бывает в несколько строк; прочие управляющие
@@ -70,7 +93,7 @@ type Response struct {
 	GuestName   *string   `json:"guest_name"`
 	TimestampMS int       `json:"timestamp_ms"`
 	Body        string    `json:"body"`
-	IsResolved  bool      `json:"is_resolved"`
+	Status      Status    `json:"status"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -84,7 +107,7 @@ func NewResponse(c Comment) Response {
 		GuestName:   c.GuestName,
 		TimestampMS: c.TimestampMS,
 		Body:        c.Body,
-		IsResolved:  c.IsResolved,
+		Status:      c.Status,
 		CreatedAt:   c.CreatedAt,
 	}
 }

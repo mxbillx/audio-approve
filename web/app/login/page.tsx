@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { LoginScreen } from "@/features/auth/ui/login-screen";
+import { LoginCross } from "@/features/auth/ui/login-cross";
 
 export const metadata: Metadata = {
   title: "Вход — AudioApprove",
 };
 
 export default function LoginPage() {
-  return <LoginScreen />;
+  return <LoginCross />;
 }

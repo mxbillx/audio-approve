@@ -1,95 +1,417 @@
 @import "tailwindcss";
 
-/* Палитра. Меняется здесь — перекрашивается вся страница. */
-@theme {
-  /* Студийный светлый минимализм: тёплый светло-серый фон, белые панели и графитовый текст. */
-  --color-bg: #f8f9fa;
-  --color-panel: #ffffff;
-  --color-panel-2: #f1f3f5;
-  --color-line: #e4e4e7;
-  --color-ink: #18181b;
-  --color-muted: #52525b;
-  --color-faint: #71717a;
-  --color-accent: #18181b;
-  --color-accent-2: #27272a;
-  --color-ok: #16a34a;
-  /* Деки сравнения: A — синий, B — зелёный. */
-  --color-deck-a: #3b82f6;
-  --color-deck-b: #10b981;
+:root,
+[data-theme="light"] {
+  /* Светлая тема (по умолчанию): чистый белый + кобальт */
+  --bg: #FFFFFF;
+  --panel: #F6F7FA;
+  --panel-active: #EDF1FF;
+  --line: #E0E4EC;
+
+  --ink: #151923;
+  --faint: #656E7E;
+  --nav-muted: #505A6B;
+  --brand: #2349D8;
+  --terracotta: #2349D8;
+  --reply: #2349D8;
+  --time-active: #1D3DB7;
+
+  --accent: #2349D8;
+  --accent-ink: #FFFFFF;
+
+  --status-open-bg: #EDF0F5;
+  --status-open-ink: #46546A;
+  --status-progress-bg: #F0EAFF;
+  --status-progress-ink: #6540A4;
+  --status-resolved-bg: #E4F5EB;
+  --status-resolved-ink: #216441;
+  --status-hold-bg: #FFF2DB;
+  --status-hold-ink: #795216;
+  --status-rejected-bg: #FCE9ED;
+  --status-rejected-ink: #97354A;
+
+  /* Светлый плеер */
+  --player: #F2F4F8;
+  --player-input: #FFFFFF;
+  --player-stroke: #CCD4E2;
+  --marker-muted: #758299;
+  --player-badge: #E1E8FA;
+  --player-text: #151923;
+  --player-muted: #596578;
+  --player-label: #505A6B;
+  --play-bg: #2349D8;
+  --play-ink: #FFFFFF;
+
+  --decorative: #677EEF;
+  --decorative-accent: #2349D8;
+  --decorative-muted: #D6DFF8;
 }
 
-html,
-body {
-  overscroll-behavior-y: none;
-  overscroll-behavior-x: none;
+[data-theme="warm"] {
+  /* Тёплая бумажная тема */
+  --bg: #FAF7F2;
+  --panel: #EFEAE3;
+  --panel-active: #F1DACA;
+  --line: #E3DBD0;
+
+  --ink: #211D19;
+  --faint: #625A51;
+  --nav-muted: #504A43;
+  --brand: #036396;
+  --terracotta: #995033;
+  --reply: #844726;
+  --time-active: #783817;
+
+  --accent: #FFA77A;
+  --accent-ink: #291C16;
+
+  --status-open-bg: #EFEAE3;
+  --status-open-ink: #5C5146;
+  --status-progress-bg: #F8E9CB;
+  --status-progress-ink: #754C09;
+  --status-resolved-bg: #E1EEE5;
+  --status-resolved-ink: #305C42;
+  --status-hold-bg: #E6E8EE;
+  --status-hold-ink: #454E63;
+  --status-rejected-bg: #F4DFDC;
+  --status-rejected-ink: #7D362C;
+
+  /* Тёмный плеер */
+  --player: #231F1C;
+  --player-input: #322A24;
+  --player-stroke: #605044;
+  --marker-muted: #605044;
+  --player-badge: #51372A;
+  --player-text: #FFE1D0;
+  --player-muted: #C9BAAC;
+  --player-label: #D5C5B7;
+  --play-bg: #F8EDE5;
+  --play-ink: #2E241D;
+
+  --decorative: #B66E58;
+  --decorative-accent: #F58860;
+  --decorative-muted: #D7CCB3;
 }
 
-/* Шрифты — inline: их переменные объявляет next/font на <html>, поэтому берём значение, а не ссылку. */
+[data-theme="silver"] {
+  /* Серебряная тема: холодное серебро + глубокая бирюза */
+  --bg: #C2C8D1;
+  --panel: #DCE0E7;
+  --panel-active: #CFDFDD;
+  --line: #AAB3C0;
+
+  --ink: #17212B;
+  --faint: #485667;
+  --nav-muted: #394859;
+  --brand: #005953;
+  --terracotta: #005953;
+  --reply: #005953;
+  --time-active: #004E48;
+
+  --accent: #00645C;
+  --accent-ink: #FFFFFF;
+
+  --status-open-bg: #E6EAF0;
+  --status-open-ink: #3D4D60;
+  --status-progress-bg: #E7E0F3;
+  --status-progress-ink: #5D4283;
+  --status-resolved-bg: #D7E9DF;
+  --status-resolved-ink: #24583F;
+  --status-hold-bg: #F2E6CE;
+  --status-hold-ink: #72501D;
+  --status-rejected-bg: #F3DFE4;
+  --status-rejected-ink: #8B354C;
+
+  /* Графитовый плеер */
+  --player: #242D37;
+  --player-input: #303B47;
+  --player-stroke: #526171;
+  --marker-muted: #9AA8B8;
+  --player-badge: #384A52;
+  --player-text: #F0F4F8;
+  --player-muted: #B7C1CD;
+  --player-label: #AAB6C4;
+  --play-bg: #9FEADB;
+  --play-ink: #102B29;
+
+  --decorative: #39827D;
+  --decorative-accent: #005953;
+  --decorative-muted: #A7B8BC;
+}
+
+[data-theme="dark"] {
+  /* Тёмная студийная тема */
+  --bg: #0D0F12;
+  --panel: #16191F;
+  --panel-active: #232730;
+  --line: #232730;
+
+  --ink: #F3F4F6;
+  --faint: #8E95A2;
+  --nav-muted: #9CA3AF;
+  --brand: #DDFC74;
+  --terracotta: #A3B18A;
+  --reply: #DDFC74;
+  --time-active: #DDFC74;
+
+  --accent: #DDFC74;
+  --accent-ink: #121510;
+
+  --status-open-bg: #262520;
+  --status-open-ink: #EAB308;
+  --status-progress-bg: #241F31;
+  --status-progress-ink: #A78BFA;
+  --status-resolved-bg: #172B22;
+  --status-resolved-ink: #34D399;
+  --status-hold-bg: #1E2530;
+  --status-hold-ink: #93C5FD;
+  --status-rejected-bg: #311B1E;
+  --status-rejected-ink: #F87171;
+
+  /* Плеер в тёмной теме */
+  --player: #16191F;
+  --player-input: #1E222A;
+  --player-stroke: #2E3440;
+  --marker-muted: #8E95A2;
+  --player-badge: #262B35;
+  --player-text: #F3F4F6;
+  --player-muted: #8E95A2;
+  --player-label: #9CA3AF;
+  --play-bg: #DDFC74;
+  --play-ink: #121510;
+
+  --decorative: #818CF8;
+  --decorative-accent: #818CF8;
+  --decorative-muted: #4B5563;
+}
+
 @theme inline {
-  --font-display: var(--font-manrope);
-  --font-sans: var(--font-manrope);
-  --font-mono: var(--font-inter);
+  --font-sans: var(--font-inter), sans-serif;
+  --font-display: var(--font-manrope), sans-serif;
+
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-active: var(--panel-active);
+  --color-line: var(--line);
+
+  --color-ink: var(--ink);
+  --color-faint: var(--faint);
+  --color-nav-muted: var(--nav-muted);
+  --color-brand: var(--brand);
+  --color-terracotta: var(--terracotta);
+  --color-reply: var(--reply);
+  --color-time-active: var(--time-active);
+
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+
+  --color-status-open-bg: var(--status-open-bg);
+  --color-status-open-ink: var(--status-open-ink);
+  --color-status-progress-bg: var(--status-progress-bg);
+  --color-status-progress-ink: var(--status-progress-ink);
+  --color-status-resolved-bg: var(--status-resolved-bg);
+  --color-status-resolved-ink: var(--status-resolved-ink);
+  --color-status-hold-bg: var(--status-hold-bg);
+  --color-status-hold-ink: var(--status-hold-ink);
+  --color-status-rejected-bg: var(--status-rejected-bg);
+  --color-status-rejected-ink: var(--status-rejected-ink);
+
+  --color-player: var(--player);
+  --color-player-input: var(--player-input);
+  --color-player-stroke: var(--player-stroke);
+  --color-marker-muted: var(--marker-muted);
+  --color-player-badge: var(--player-badge);
+  --color-player-text: var(--player-text);
+  --color-player-muted: var(--player-muted);
+  --color-player-label: var(--player-label);
+  --color-play-bg: var(--play-bg);
+  --color-play-ink: var(--play-ink);
+
+  --color-decorative: var(--decorative);
+  --color-decorative-accent: var(--decorative-accent);
+  --color-decorative-muted: var(--decorative-muted);
 }
 
-html {
-  scroll-behavior: smooth;
-  /* Родные скроллбары, инпуты и системные контролы — светлыми, под тему. */
-  color-scheme: light;
-  overflow-x: clip;
+[data-theme="olive"] {
+  /* Оливковая: спокойный шалфей + тёплая медь */
+  --bg: #EEF1EC;
+  --panel: #E3E8DF;
+  --panel-active: #D5DFD0;
+  --line: #CBD3C5;
+
+  --ink: #1A2218;
+  --faint: #576453;
+  --nav-muted: #43503F;
+  --brand: #2F5D3A;
+  --terracotta: #9E472A;
+  --reply: #2F5D3A;
+  --time-active: #23492C;
+
+  --accent: #2F5D3A;
+  --accent-ink: #FFFFFF;
+
+  --status-open-bg: #DCE2D8;
+  --status-open-ink: #43503F;
+  --status-progress-bg: #F3E5D8;
+  --status-progress-ink: #8A431E;
+  --status-resolved-bg: #D2E8D6;
+  --status-resolved-ink: #1E5631;
+  --status-hold-bg: #E2E6EC;
+  --status-hold-ink: #465366;
+  --status-rejected-bg: #F2DCDC;
+  --status-rejected-ink: #883232;
+
+  /* Тёмно-хвойный плеер */
+  --player: #1D261D;
+  --player-input: #283428;
+  --player-stroke: #465946;
+  --marker-muted: #8FA38F;
+  --player-badge: #324232;
+  --player-text: #EDF3EC;
+  --player-muted: #AFC0AE;
+  --player-label: #C6D4C5;
+  --play-bg: #B7E4C7;
+  --play-ink: #132A1B;
+
+  --decorative: #C26D4E;
+  --decorative-accent: #9E472A;
+  --decorative-muted: #B9C4B3;
 }
 
-body {
-  overflow-x: clip;
-  background: var(--color-bg);
-  color: var(--color-ink);
-  -webkit-font-smoothing: antialiased;
+[data-theme="midnight"] {
+  /* Полночь: глубокий синий + электрик голубой */
+  --bg: #0B1120;
+  --panel: #111A2E;
+  --panel-active: #1A2744;
+  --line: #1E2D4D;
+
+  --ink: #F1F5F9;
+  --faint: #8494B2;
+  --nav-muted: #9BA9C4;
+  --brand: #38BDF8;
+  --terracotta: #F472B6;
+  --reply: #38BDF8;
+  --time-active: #7DD3FC;
+
+  --accent: #38BDF8;
+  --accent-ink: #081221;
+
+  --status-open-bg: #17223B;
+  --status-open-ink: #94A3B8;
+  --status-progress-bg: #2A1D3D;
+  --status-progress-ink: #C084FC;
+  --status-resolved-bg: #112B2B;
+  --status-resolved-ink: #2DD4BF;
+  --status-hold-bg: #172542;
+  --status-hold-ink: #60A5FA;
+  --status-rejected-bg: #331926;
+  --status-rejected-ink: #FB7185;
+
+  /* Глубокий синий плеер */
+  --player: #0F172A;
+  --player-input: #17223B;
+  --player-stroke: #28385E;
+  --marker-muted: #7B8DB0;
+  --player-badge: #1E2C4C;
+  --player-text: #F1F5F9;
+  --player-muted: #8494B2;
+  --player-label: #9BA9C4;
+  --play-bg: #38BDF8;
+  --play-ink: #081221;
+
+  --decorative: #818CF8;
+  --decorative-accent: #38BDF8;
+  --decorative-muted: #2B3B61;
 }
 
-/* Якорь останавливается под навигацией, а не под ней. */
-[id] {
-  scroll-margin-top: 88px;
+[data-theme="noir"] {
+  /* Аналог: тёплый уголь + ламповый янтарь */
+  --bg: #12100E;
+  --panel: #1B1815;
+  --panel-active: #28231E;
+  --line: #2C2620;
+
+  --ink: #F5F0EA;
+  --faint: #9B9084;
+  --nav-muted: #B0A599;
+  --brand: #F59E0B;
+  --terracotta: #E07A5F;
+  --reply: #F59E0B;
+  --time-active: #FBBF24;
+
+  --accent: #F59E0B;
+  --accent-ink: #171108;
+
+  --status-open-bg: #25211C;
+  --status-open-ink: #B5A99B;
+  --status-progress-bg: #332414;
+  --status-progress-ink: #FBBF24;
+  --status-resolved-bg: #18291E;
+  --status-resolved-ink: #4ADE80;
+  --status-hold-bg: #1E242E;
+  --status-hold-ink: #93C5FD;
+  --status-rejected-bg: #331A1A;
+  --status-rejected-ink: #F87171;
+
+  /* Ламповый плеер */
+  --player: #181512;
+  --player-input: #231F1B;
+  --player-stroke: #3D352D;
+  --marker-muted: #8C8073;
+  --player-badge: #2E2822;
+  --player-text: #F5F0EA;
+  --player-muted: #9B9084;
+  --player-label: #B8ADA1;
+  --play-bg: #F59E0B;
+  --play-ink: #171108;
+
+  --decorative: #D97706;
+  --decorative-accent: #F59E0B;
+  --decorative-muted: #453C33;
 }
 
-::selection {
-  background: #18181b;
-  color: #ffffff;
-}
+[data-theme="crimson"] {
+  /* Эфир (On Air): тёмный графит + коралловый рубин */
+  --bg: #110F12;
+  --panel: #1A161B;
+  --panel-active: #272028;
+  --line: #2B232D;
 
-/* Минимальная зона нажатия 44×44: прозрачная область вокруг визуального
-   размера кнопки (для тапов на мобильных), внешний вид не меняется. */
-.hit-44 {
-  position: relative;
-}
+  --ink: #F6F2F7;
+  --faint: #988D9C;
+  --nav-muted: #AEA3B2;
+  --brand: #FB7185;
+  --terracotta: #FDA4AF;
+  --reply: #FB7185;
+  --time-active: #FDA4AF;
 
-.hit-44::after {
-  content: "";
-  position: absolute;
-  inset: -10px;
-}
+  --accent: #F43F5E;
+  --accent-ink: #FFFFFF;
 
-/* Перелистывание карточки версии в стопке: лёгкий выезд снизу. */
-@keyframes card-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
+  --status-open-bg: #241F26;
+  --status-open-ink: #B4A8B8;
+  --status-progress-bg: #2B1D36;
+  --status-progress-ink: #D8B4FE;
+  --status-resolved-bg: #162922;
+  --status-resolved-ink: #34D399;
+  --status-hold-bg: #1D2330;
+  --status-hold-ink: #93C5FD;
+  --status-rejected-bg: #381820;
+  --status-rejected-ink: #FDA4AF;
 
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
+  /* Студийный плеер */
+  --player: #171418;
+  --player-input: #221D24;
+  --player-stroke: #3B313E;
+  --marker-muted: #8E8292;
+  --player-badge: #2D2530;
+  --player-text: #F6F2F7;
+  --player-muted: #988D9C;
+  --player-label: #B5AAB9;
+  --play-bg: #F43F5E;
+  --play-ink: #FFFFFF;
 
-.card-in {
-  animation: card-in 300ms ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-
-  .card-in {
-    animation: none;
-  }
+  --decorative: #E11D48;
+  --decorative-accent: #FB7185;
+  --decorative-muted: #443847;
 }

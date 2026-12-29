@@ -4,7 +4,6 @@
 export type AccessMode = "public" | "password" | "private";
 export type AccessStatus = "active" | "frozen";
 export type PlanTier = "free" | "pro";
-export type VersionPosition = "A" | "B" | "C" | "D";
 export type ProcessingStatus = "pending" | "processing" | "ready" | "failed";
 
 export type Room = {
@@ -20,10 +19,9 @@ export type Room = {
 
 export type Version = {
     id: string;
-    slot_label: string;
-    position: VersionPosition;
+    version_number: number; // 1, 2, 3...
     display_name: string;
-    duration_ms: number;
+    duration_ms: number | null;
     lufs: number | null;
     file_size_bytes: number;
     processing_status: ProcessingStatus;
