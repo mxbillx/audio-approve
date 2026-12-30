@@ -6,13 +6,18 @@ import { Button } from "@/shared/components/desktop/button";
 import { ErrorNote } from "@/shared/components/desktop/error-note";
 import { Input } from "@/shared/components/desktop/input";
 import { OptionCard } from "@/shared/components/desktop/option-card";
+import { PasswordInput } from "@/shared/components/desktop/password-input";
 import { appTextDesktop } from "@/shared/styles/typography";
+import {
+    APP_THEMES,
+    type AppTheme,
+} from "@/features/settings/model/use-settings-store";
 import type { AccessMode, RoomDetail } from "../../api/contracts";
 import { useDeleteRoomMutation, useUpdateRoomMutation } from "../../api/queries";
 import { ACCESS_OPTIONS } from "../../model/create-room-form";
 import { validateUpdateRoom } from "../../model/edit-room-form";
 import { mapRoomError } from "../../model/errors";
-import { PasswordInput } from "@/shared/components/desktop/password-input";
+import { ThemeCard } from "@/shared/components/desktop/theme-card";
 
 type Props = {
     room: RoomDetail;
@@ -25,6 +30,7 @@ export function DesktopRoomEdit({ room, onBack, onSaved, onDeleted }: Props) {
     const [title, setTitle] = useState(room.title);
     const [accessMode, setAccessMode] = useState<AccessMode>(room.access_mode);
     const [password, setPassword] = useState("");
+    const [theme, setTheme] = useState<AppTheme>(room.theme ?? "light");
     const [localError, setLocalError] = useState<string | null>(null);
     const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -41,8 +47,13 @@ export function DesktopRoomEdit({ room, onBack, onSaved, onDeleted }: Props) {
             return;
         }
 
+        const payload = {
+            ...result.payload,
+            ...(theme !== room.theme ? { theme } : {}),
+        };
+
         try {
-            await updateMutation.mutateAsync(result.payload);
+            await updateMutation.mutateAsync(payload);
             onSaved();
         } catch {
             // Ошибка отобразится через updateMutation.error
@@ -79,7 +90,9 @@ export function DesktopRoomEdit({ room, onBack, onSaved, onDeleted }: Props) {
                     </button>
                     <div>
                         <h1 className="text-[18px] font-bold text-ink">Настройки комнаты</h1>
-                        <p className={appTextDesktop.meta}>Измените название, пароль или доступ</p>
+                        <p className={appTextDesktop.meta}>
+                            Измените название, оформление, пароль или доступ
+                        </p>
                     </div>
                 </div>
 
@@ -89,6 +102,23 @@ export function DesktopRoomEdit({ room, onBack, onSaved, onDeleted }: Props) {
                     onChange={(e) => setTitle(e.target.value)}
                     disabled={isBusy}
                 />
+
+                <div className="flex flex-col gap-2">
+                    <span className="text-[12px] font-medium text-faint">
+                        Оформление комнаты
+                    </span>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {APP_THEMES.map((id) => (
+                            <ThemeCard
+                                key={id}
+                                id={id}
+                                selected={theme === id}
+                                disabled={isBusy}
+                                onSelect={setTheme}
+                            />
+                        ))}
+                    </div>
+                </div>
 
                 <div className="flex flex-col gap-2">
                     <span className="text-[12px] font-medium text-faint">Уровень доступа</span>
@@ -137,7 +167,6 @@ export function DesktopRoomEdit({ room, onBack, onSaved, onDeleted }: Props) {
                         {updateMutation.isPending ? "Сохраняем..." : "Сохранить"}
                     </Button>
                 </div>
-
             </form>
 
             {/* Опасная зона */}

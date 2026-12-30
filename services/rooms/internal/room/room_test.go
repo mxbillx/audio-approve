@@ -49,6 +49,22 @@ func TestValidPassword(t *testing.T) {
 	}
 }
 
+func TestValidTheme(t *testing.T) {
+	for _, theme := range []Theme{ThemeLight, ThemeWarm, ThemeSilver, ThemeOlive, ThemeDark, ThemeMidnight, ThemeNoir, ThemeCrimson} {
+		if !ValidTheme(theme) {
+			t.Errorf("ValidTheme(%q) = false, want true", theme)
+		}
+	}
+	for _, theme := range []Theme{"", "neon", "Light", " light"} {
+		if ValidTheme(theme) {
+			t.Errorf("ValidTheme(%q) = true, want false", theme)
+		}
+	}
+	if DefaultTheme != ThemeLight {
+		t.Errorf("DefaultTheme = %q, want light", DefaultTheme)
+	}
+}
+
 func TestHashAndCheckPassword(t *testing.T) {
 	hash, err := HashPassword("hunter2")
 	if err != nil {

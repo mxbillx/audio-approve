@@ -6,13 +6,18 @@ import { Button } from "@/shared/components/mobile/button";
 import { ErrorNote } from "@/shared/components/mobile/error-note";
 import { Input } from "@/shared/components/mobile/input";
 import { OptionCard } from "@/shared/components/mobile/option-card";
+import { PasswordInput } from "@/shared/components/mobile/password-input";
 import { appTextMobile } from "@/shared/styles/typography";
+import {
+    APP_THEMES,
+    type AppTheme,
+} from "@/features/settings/model/use-settings-store";
 import type { AccessMode, RoomDetail } from "../../api/contracts";
 import { useDeleteRoomMutation, useUpdateRoomMutation } from "../../api/queries";
 import { ACCESS_OPTIONS } from "../../model/create-room-form";
 import { validateUpdateRoom } from "../../model/edit-room-form";
 import { mapRoomError } from "../../model/errors";
-import { PasswordInput } from "@/shared/components/mobile/password-input";
+import { ThemeCard } from "@/shared/components/mobile/theme-card";
 
 type Props = {
     room: RoomDetail;
@@ -25,6 +30,7 @@ export function MobileRoomEdit({ room, onBack, onSaved, onDeleted }: Props) {
     const [title, setTitle] = useState(room.title);
     const [accessMode, setAccessMode] = useState<AccessMode>(room.access_mode);
     const [password, setPassword] = useState("");
+    const [theme, setTheme] = useState<AppTheme>(room.theme ?? "light");
     const [localError, setLocalError] = useState<string | null>(null);
     const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -41,8 +47,13 @@ export function MobileRoomEdit({ room, onBack, onSaved, onDeleted }: Props) {
             return;
         }
 
+        const payload = {
+            ...result.payload,
+            ...(theme !== room.theme ? { theme } : {}),
+        };
+
         try {
-            await updateMutation.mutateAsync(result.payload);
+            await updateMutation.mutateAsync(payload);
             onSaved();
         } catch {
             // Ошибка отобразится через updateMutation.error
@@ -87,6 +98,23 @@ export function MobileRoomEdit({ room, onBack, onSaved, onDeleted }: Props) {
                     disabled={isBusy}
                     className="h-12 bg-panel/60 text-[15px]"
                 />
+
+                <div className="flex flex-col gap-2">
+                    <span className="text-[12px] font-medium text-faint">
+                        Оформление комнаты
+                    </span>
+                    <div className="grid grid-cols-2 gap-2.5">
+                        {APP_THEMES.map((id) => (
+                            <ThemeCard
+                                key={id}
+                                id={id}
+                                selected={theme === id}
+                                disabled={isBusy}
+                                onSelect={setTheme}
+                            />
+                        ))}
+                    </div>
+                </div>
 
                 <div className="flex flex-col gap-2">
                     <span className="text-[12px] font-medium text-faint">Уровень доступа</span>

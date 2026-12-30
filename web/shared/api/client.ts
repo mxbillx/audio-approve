@@ -1,4 +1,4 @@
-// HttpClient — обёртка над fetch: JSON в/из и обработка 401 через refresh.
+// HttpClient — обёртка над fetch: JSON и бинарные ответы, обработка 401 через refresh.
 // Один экземпляр на приложение (`api`). Вместо axios — сам fetch: для JSON
 // и одного refresh на очередь библиотека не нужна.
 
@@ -17,22 +17,8 @@ export type RequestOptions = {
   headers?: Record<string, string>;
 };
 
-// TokenStore — откуда брать access-токен и как обновлять пару. Класс не знает
-// ни о storage, ни о сторе сессии: их подключает фича auth через configure().
-export type TokenStore = {
-  getAccessToken: () => string | null;
-  // refresh — обновляет пару токенов и возвращает новый access; rejects, если
-  // сессия кончилась (refresh-куки нет или она отозвана).
-  refresh: () => Promise<string>;
-  // onSessionEnd — сессия закончилась: очистить стор и разлогинить.
-  onSessionEnd: () => void;
-};
-
-// parse — Response → T или ApiError с машинным кодом.
-async function parse<T>(resp: Response): Promise<T> {
-  if (resp.ok) {
-    return resp.status === 204 ? (undefined as T) : ((await resp.json()) as T);
-  }
+// parseError — вытаскивает машинный код ошибки из неуспешного Response.
+async function parseError(resp: Response): Promise<never> {
   let code = "unknown";
   try {
     code = ((await resp.json()) as { error?: string }).error ?? code;
@@ -45,6 +31,23 @@ async function parse<T>(resp: Response): Promise<T> {
   const retryAfter = header === null ? null : Number(header) || null;
   throw new ApiError(resp.status, code, retryAfter);
 }
+
+// parseJson — Response → T или ApiError с машинным кодом.
+async function parseJson<T>(resp: Response): Promise<T> {
+  if (!resp.ok) return parseError(resp);
+  return resp.status === 204 ? (undefined as T) : ((await resp.json()) as T);
+}
+
+// TokenStore — откуда брать access-токен и как обновлять пару. Класс не знает
+// ни о storage, ни о сторе сессии: их подключает фича auth через configure().
+export type TokenStore = {
+  getAccessToken: () => string | null;
+  // refresh — обновляет пару токенов и возвращает новый access; rejects, если
+  // сессия кончилась (refresh-куки нет или она отозвана).
+  refresh: () => Promise<string>;
+  // onSessionEnd — сессия закончилась: очистить стор и разлогинить.
+  onSessionEnd: () => void;
+};
 
 export class HttpClient {
   private readonly baseUrl: string;
@@ -63,7 +66,16 @@ export class HttpClient {
     this.store = store;
   }
 
-  async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  // Отдаёт текущий access-токен (удобно для Hls.js xhrSetup).
+  getAccessToken(): string | null {
+    return this.store?.getAccessToken() ?? null;
+  }
+
+  private async sendWithAuth(
+    path: string,
+    options: RequestOptions,
+    defaultAccept: string
+  ): Promise<Response> {
     const {
       method = "GET",
       body,
@@ -76,7 +88,7 @@ export class HttpClient {
     // уже с новым токеном.
     const send = async (): Promise<Response> => {
       const headers: Record<string, string> = {
-        Accept: "application/json",
+        Accept: defaultAccept,
         ...extraHeaders,
       };
       if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -101,7 +113,26 @@ export class HttpClient {
       // store.refresh() уже положил новый токен в стор — send() возьмёт его оттуда.
       resp = await send();
     }
-    return parse<T>(resp);
+    return resp;
+  }
+
+  async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+    const resp = await this.sendWithAuth(path, options, "application/json");
+    return parseJson<T>(resp);
+  }
+
+  // Для бинарных файлов вроде wave.bin (4096 байт) с тем же Bearer-токеном и 401-рефрешем.
+  async getArrayBuffer(
+    path: string,
+    options: Omit<RequestOptions, "method" | "body"> = {}
+  ): Promise<ArrayBuffer> {
+    const resp = await this.sendWithAuth(
+      path,
+      { ...options, method: "GET" },
+      "application/octet-stream"
+    );
+    if (!resp.ok) return parseError(resp);
+    return resp.arrayBuffer();
   }
 
   // refresh возвращает новый access-токен. Первый вызвавший запускает refresh,

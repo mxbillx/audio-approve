@@ -14,7 +14,7 @@ import (
 )
 
 // Columns — колонки rooms.rooms для SELECT и RETURNING в порядке полей Room.
-const Columns = `id, owner_id, title, share_slug, plan_tier, access_mode, access_status, password_hash, created_at, updated_at`
+const Columns = `id, owner_id, title, share_slug, plan_tier, access_mode, access_status, password_hash, theme, created_at, updated_at`
 
 // Repository — таблица rooms.rooms в Postgres.
 type Repository struct {
@@ -29,11 +29,11 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 // uq_rooms_free_single_active не даёт завести вторую активную комнату — его
 // нарушение возвращается как ErrLimitReached.
 func (r *Repository) Create(ctx context.Context, rm Room) (Room, error) {
-	const q = `INSERT INTO rooms.rooms (owner_id, title, share_slug, plan_tier, access_mode, password_hash)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))
+	const q = `INSERT INTO rooms.rooms (owner_id, title, share_slug, plan_tier, access_mode, password_hash, theme)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7)
 		RETURNING ` + Columns
 	created, err := ScanRow(r.pool.QueryRow(ctx, q,
-		rm.OwnerID, rm.Title, rm.ShareSlug, string(rm.PlanTier), string(rm.AccessMode), rm.PasswordHash))
+		rm.OwnerID, rm.Title, rm.ShareSlug, string(rm.PlanTier), string(rm.AccessMode), rm.PasswordHash, string(rm.Theme)))
 	if uniqueViolation(err, "uq_rooms_free_single_active") {
 		return Room{}, ErrLimitReached
 	}
@@ -79,6 +79,7 @@ func (r *Repository) List(ctx context.Context, ownerID string) ([]Room, error) {
 type Patch struct {
 	Title      *string
 	AccessMode *AccessMode
+	Theme      *Theme
 	// PasswordHash — хеш нового пароля; имеет смысл только для ModePassword.
 	PasswordHash string
 }
@@ -94,6 +95,7 @@ func (r *Repository) Update(ctx context.Context, id string, p Patch) (Room, erro
 			WHEN $4 <> '' THEN $4
 			ELSE password_hash
 		END,
+		theme         = COALESCE($5, theme),
 		updated_at    = now()
 	WHERE id = $1 AND deleted_at IS NULL
 	RETURNING ` + Columns
@@ -102,7 +104,11 @@ func (r *Repository) Update(ctx context.Context, id string, p Patch) (Room, erro
 	if p.AccessMode != nil {
 		mode = string(*p.AccessMode)
 	}
-	return ScanRow(r.pool.QueryRow(ctx, q, id, p.Title, mode, p.PasswordHash))
+	var theme any // nil — оформление не меняется
+	if p.Theme != nil {
+		theme = string(*p.Theme)
+	}
+	return ScanRow(r.pool.QueryRow(ctx, q, id, p.Title, mode, p.PasswordHash, theme))
 }
 
 // Delete мягко удаляет комнату вместе с её версиями и возвращает файлы
@@ -164,7 +170,7 @@ func ScanRow(row pgx.Row) (Room, error) {
 	)
 	err := row.Scan(
 		&rm.ID, &rm.OwnerID, &rm.Title, &rm.ShareSlug, &rm.PlanTier, &rm.AccessMode, &rm.AccessStatus,
-		&hash, &rm.CreatedAt, &rm.UpdatedAt,
+		&hash, &rm.Theme, &rm.CreatedAt, &rm.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Room{}, ErrNotFound

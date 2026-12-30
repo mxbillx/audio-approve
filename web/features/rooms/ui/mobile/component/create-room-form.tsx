@@ -6,10 +6,16 @@ import { Button } from "@/shared/components/mobile/button";
 import { ErrorNote } from "@/shared/components/mobile/error-note";
 import { Input } from "@/shared/components/mobile/input";
 import { OptionCard } from "@/shared/components/mobile/option-card";
+import { PasswordInput } from "@/shared/components/mobile/password-input";
 import { appTextMobile } from "@/shared/styles/typography";
+import {
+    APP_THEMES,
+    useSettingsStore,
+    type AppTheme,
+} from "@/features/settings/model/use-settings-store";
 import type { AccessMode, CreateRoomRequest } from "../../../api/contracts";
 import { ACCESS_OPTIONS, validateCreateRoom } from "../../../model/create-room-form";
-import { PasswordInput } from "@/shared/components/mobile/password-input";
+import { ThemeCard } from "@/shared/components/mobile/theme-card";
 
 type Props = {
     isSubmitting: boolean;
@@ -18,14 +24,19 @@ type Props = {
 };
 
 export function CreateRoomForm({ isSubmitting, onBack, onSubmit }: Props) {
+    const defaultTheme = useSettingsStore((s) => s.theme);
+
     const [title, setTitle] = useState("");
     const [accessMode, setAccessMode] = useState<AccessMode>("public");
     const [password, setPassword] = useState("");
+    const [theme, setTheme] = useState<AppTheme>(defaultTheme);
     const [localError, setLocalError] = useState<string | null>(null);
+
     const handleBack = () => {
         setTitle("");
         setAccessMode("public");
         setPassword("");
+        setTheme(defaultTheme);
         setLocalError(null);
         onBack();
     };
@@ -39,7 +50,7 @@ export function CreateRoomForm({ isSubmitting, onBack, onSubmit }: Props) {
             setLocalError(result.error);
             return;
         }
-        await onSubmit(result.payload);
+        await onSubmit({ ...result.payload, theme });
     };
 
     return (
@@ -59,7 +70,7 @@ export function CreateRoomForm({ isSubmitting, onBack, onSubmit }: Props) {
                     Новая комната
                 </h1>
                 <p className={`mt-1 ${appTextMobile.meta}`}>
-                    Настройте название и уровень доступа
+                    Настройте название, оформление и уровень доступа
                 </p>
             </div>
 
@@ -69,10 +80,28 @@ export function CreateRoomForm({ isSubmitting, onBack, onSubmit }: Props) {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Название трека или релиза"
+                autoComplete="off"
                 autoFocus
                 disabled={isSubmitting}
                 className="h-12 bg-panel/60 text-[15px]"
             />
+
+            <div className="flex flex-col gap-2">
+                <span className="text-[12px] font-medium text-faint">
+                    Оформление комнаты
+                </span>
+                <div className="grid grid-cols-2 gap-2.5">
+                    {APP_THEMES.map((id) => (
+                        <ThemeCard
+                            key={id}
+                            id={id}
+                            selected={theme === id}
+                            disabled={isSubmitting}
+                            onSelect={setTheme}
+                        />
+                    ))}
+                </div>
+            </div>
 
             <div className="flex flex-col gap-2">
                 <span className="text-[12px] font-medium text-faint">Доступ</span>

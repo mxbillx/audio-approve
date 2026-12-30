@@ -1,6 +1,8 @@
 // Контракт core-api/rooms — один в один с Go-структурами (handler.go, response.go).
 // Бэкенд использует DisallowUnknownFields, поэтому в Request-типах строго только разрешённые поля.
 
+import type { AppTheme } from "@/features/settings/model/use-settings-store";
+
 export type AccessMode = "public" | "password" | "private";
 export type AccessStatus = "active" | "frozen";
 export type PlanTier = "free" | "pro";
@@ -15,6 +17,7 @@ export type Room = {
     access_status: AccessStatus;
     created_at: string;
     updated_at: string;
+    theme: AppTheme;
 };
 
 export type Version = {
@@ -40,6 +43,7 @@ export type CreateRoomRequest = {
     title: string;
     access_mode?: AccessMode;
     password?: string;
+    theme?: AppTheme;
 };
 
 // PATCH /rooms/{room_id}
@@ -47,4 +51,5 @@ export type UpdateRoomRequest = {
     title?: string;
     access_mode?: AccessMode;
     password?: string;
+    theme?: AppTheme;
 };

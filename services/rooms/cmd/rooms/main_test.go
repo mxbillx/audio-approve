@@ -80,6 +80,7 @@ type (
 		PlanTier     string        `json:"plan_tier"`
 		AccessMode   string        `json:"access_mode"`
 		AccessStatus string        `json:"access_status"`
+		Theme        string        `json:"theme"`
 		Versions     []versionJSON `json:"versions"`
 		Comments     []commentJSON `json:"comments"`
 	}
@@ -601,6 +602,7 @@ func TestEndToEnd(t *testing.T) {
 		for _, tc := range []struct{ name, req, code string }{
 			{"пустое название", `{"title":"   "}`, "invalid_title"},
 			{"неизвестный режим доступа", `{"title":"My mix","access_mode":"friends"}`, "invalid_access_mode"},
+			{"неизвестное оформление", `{"title":"My mix","theme":"neon"}`, "invalid_theme"},
 			{"пароль у публичной", `{"title":"My mix","password":"1234"}`, "password_not_required"},
 			{"password-комната без пароля", `{"title":"My mix","access_mode":"password"}`, "invalid_password"},
 			{"опечатка в поле", `{"titel":"My mix"}`, "invalid_json"},
@@ -614,8 +616,8 @@ func TestEndToEnd(t *testing.T) {
 		raw, _ := o.want(http.MethodPost, "/api/rooms", `{"title":"  My mix "}`, http.StatusCreated)
 		rm := decode[roomJSON](t, raw)
 		if rm.Title != "My mix" || rm.AccessMode != "public" || rm.AccessStatus != "active" || rm.PlanTier != "free" ||
-			rm.ID == "" || len(rm.ShareSlug) != 22 {
-			t.Fatalf("room = %s, want trimmed title, public active Free room with id and slug", raw)
+			rm.Theme != "light" || rm.ID == "" || len(rm.ShareSlug) != 22 {
+			t.Fatalf("room = %s, want trimmed title, public active Free room in the default theme with id and slug", raw)
 		}
 		roomID, slug = rm.ID, rm.ShareSlug
 
@@ -657,18 +659,32 @@ func TestEndToEnd(t *testing.T) {
 		if raw != `{"error":"invalid_room_id"}` {
 			t.Errorf("GET room with bad id: body = %s, want invalid_room_id", raw)
 		}
-		if rooms := getJSON[[]roomJSON](t, o, "/api/rooms"); len(rooms) != 1 || rooms[0].ID != roomID {
-			t.Errorf("list = %+v, want the one room", rooms)
+		if rooms := getJSON[[]roomJSON](t, o, "/api/rooms"); len(rooms) != 1 || rooms[0].ID != roomID || rooms[0].Theme != "light" {
+			t.Errorf("list = %+v, want the one room in the default theme", rooms)
 		}
 
 		o.want(http.MethodPatch, p, `{}`, http.StatusBadRequest)
 		o.want(http.MethodPatch, p, `{"title":" "}`, http.StatusBadRequest)
 		raw, _ = o.want(http.MethodPatch, p, `{"title":"  Studio  "}`, http.StatusOK)
-		if rm := decode[roomJSON](t, raw); rm.Title != "Studio" || rm.AccessMode != "public" {
+		if rm := decode[roomJSON](t, raw); rm.Title != "Studio" || rm.AccessMode != "public" || rm.Theme != "light" {
 			t.Errorf("patched room = %s, want renamed Studio", raw)
 		}
-		if rm := getJSON[roomJSON](t, o, p); rm.Title != "Studio" || rm.Versions == nil {
-			t.Errorf("room detail: title %q, versions nil = %v; want Studio and []", rm.Title, rm.Versions == nil)
+		// Оформление меняется только на известное; пустое — как не переданное.
+		raw, _ = o.want(http.MethodPatch, p, `{"theme":"noir"}`, http.StatusOK)
+		if rm := decode[roomJSON](t, raw); rm.Theme != "noir" || rm.Title != "Studio" {
+			t.Errorf("patch theme: body = %s, want noir with the title kept", raw)
+		}
+		for _, tc := range []struct{ req, code string }{
+			{`{"theme":"neon"}`, "invalid_theme"},
+			{`{"theme":""}`, "empty_patch"},
+		} {
+			raw, _ = o.want(http.MethodPatch, p, tc.req, http.StatusBadRequest)
+			if raw != `{"error":"`+tc.code+`"}` {
+				t.Errorf("patch %s: body = %s, want %s", tc.req, raw, tc.code)
+			}
+		}
+		if rm := getJSON[roomJSON](t, o, p); rm.Title != "Studio" || rm.Theme != "noir" || rm.Versions == nil {
+			t.Errorf("room detail: title %q, theme %q, versions nil = %v; want Studio, noir and []", rm.Title, rm.Theme, rm.Versions == nil)
 		}
 	})
 
@@ -1069,8 +1085,8 @@ func TestEndToEnd(t *testing.T) {
 		o, s, g := owner.as(t), stranger.as(t), guest.as(t)
 		view, p := "/api/s/"+slug, path(roomID, "")
 		raw, _ := g.want(http.MethodGet, view, "", http.StatusOK)
-		if rm := decode[roomJSON](t, raw); len(rm.Versions) != 2 || rm.Comments == nil {
-			t.Errorf("public view = %d versions, comments nil = %v; want 2 versions and a comments array", len(rm.Versions), rm.Comments == nil)
+		if rm := decode[roomJSON](t, raw); len(rm.Versions) != 2 || rm.Comments == nil || rm.Theme != "noir" {
+			t.Errorf("public view = %d versions, comments nil = %v, theme %q; want 2 versions, a comments array and noir", len(rm.Versions), rm.Comments == nil, rm.Theme)
 		}
 		g.want(http.MethodGet, "/api/s/unknown-slug", "", http.StatusNotFound)
 		raw, _ = g.want(http.MethodPost, view+"/unlock", `{"password":"1234"}`, http.StatusBadRequest)
@@ -1224,8 +1240,11 @@ func TestEndToEnd(t *testing.T) {
 			m.MaxFileSizeBytes != 524288000 || m.UploadsUsed != 6 || m.MaxUploads != nil {
 			t.Errorf("me on Pro = %+v", m)
 		}
-		raw, _ := o.want(http.MethodPost, "/api/rooms", `{"title":"Second"}`, http.StatusCreated)
+		raw, _ := o.want(http.MethodPost, "/api/rooms", `{"title":"Second","theme":"crimson"}`, http.StatusCreated)
 		room2 := decode[roomJSON](t, raw)
+		if room2.Theme != "crimson" {
+			t.Errorf("second room theme = %q, want crimson", room2.Theme)
+		}
 		// Файл больше предела Free выдаётся без отказа.
 		issueUpload(t, o, roomID, "long.wav", freeMaxFile+1)
 

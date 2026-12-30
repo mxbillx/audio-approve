@@ -44,7 +44,9 @@ function RoomEditContent({ params }: PageProps) {
                     return (
                         <div className="min-h-dvh bg-bg text-ink">
                             <div
-                                className={`mx-auto flex w-full flex-col gap-5 ${isDesktop ? "max-w-2xl px-8 py-10" : "max-w-lg px-5 pt-5 pb-10"
+                                className={`mx-auto flex w-full flex-col gap-5 ${isDesktop
+                                    ? "max-w-4xl px-8 py-10"
+                                    : "max-w-lg px-5 pt-5 pb-10"
                                     }`}
                             >
                                 <button
@@ -56,9 +58,13 @@ function RoomEditContent({ params }: PageProps) {
                                     <span>Проекты</span>
                                 </button>
                                 {isDesktop ? (
-                                    <DesktopErrorNote text={mapRoomError(detailQuery.error)} />
+                                    <DesktopErrorNote
+                                        text={mapRoomError(detailQuery.error)}
+                                    />
                                 ) : (
-                                    <MobileErrorNote text={mapRoomError(detailQuery.error)} />
+                                    <MobileErrorNote
+                                        text={mapRoomError(detailQuery.error)}
+                                    />
                                 )}
                             </div>
                         </div>
@@ -68,7 +74,9 @@ function RoomEditContent({ params }: PageProps) {
                 return (
                     <div className="min-h-dvh bg-bg text-ink">
                         <div
-                            className={`mx-auto flex w-full flex-col ${isDesktop ? "max-w-2xl px-8 py-10" : "max-w-lg px-5 pt-5 pb-10"
+                            className={`mx-auto flex w-full flex-col ${isDesktop
+                                ? "max-w-4xl px-8 py-10"
+                                : "max-w-lg px-5 pt-5 pb-10"
                                 }`}
                         >
                             {isDesktop ? (

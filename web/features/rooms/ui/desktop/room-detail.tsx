@@ -20,6 +20,7 @@ import { appTextDesktop } from "@/shared/styles/typography";
 import type { RoomDetail as RoomDetailType } from "../../api/contracts";
 import { ROOM_ACCESS_LABELS } from "../../model/format";
 import { VersionsList } from "@/features/versions/ui/versions-list";
+import { THEMES_META } from "@/shared/config/themes";
 
 type Props = {
     room: RoomDetailType | null;
@@ -91,17 +92,6 @@ export function RoomDetail({ room, isLoading, onBack }: Props) {
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
-                        <Link href={routes.roomEdit(room.id)}>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                className="border border-line bg-panel/60"
-                            >
-                                <Settings className="size-3.5 text-faint" />
-                                <span>Настройки</span>
-                            </Button>
-                        </Link>
-
                         <Button
                             variant="ghost"
                             size="sm"
@@ -113,25 +103,25 @@ export function RoomDetail({ room, isLoading, onBack }: Props) {
                             ) : (
                                 <Copy className="size-3.5 text-faint" />
                             )}
-                            <span>{copied ? "Ссылка скопирована" : "Копировать ссылку"}</span>
+                            <span>{copied ? "Скопировано" : "Ссылка"}</span>
                         </Button>
-
-                        <a
-                            href={routes.roomShare(room.share_slug)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                        >
-                            <Button variant="accent" size="sm">
-                                <Play className="size-3.5 fill-current" />
-                                <span>Открыть плеер</span>
+                        <Link href={routes.roomEdit(room.id)}>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="border border-line bg-panel/60"
+                            >
+                                <Settings className="size-3.5 text-faint" />
+                                <span>Настройки</span>
                             </Button>
-                        </a>
+                        </Link>
                     </div>
                 </div>
             </header>
 
             {/* Двухколоночная сетка: слева сведения, справа версии */}
             <div className="grid grid-cols-[260px_1fr] items-start gap-8">
+                {/* Левая колонка: Сведения о проекте */}
                 {/* Левая колонка: Сведения о проекте */}
                 <aside className="flex flex-col gap-4 rounded-2xl border border-line bg-panel/60 p-5">
                     <h2 className="text-[14px] font-bold text-ink">Сведения о проекте</h2>
@@ -155,6 +145,23 @@ export function RoomDetail({ room, isLoading, onBack }: Props) {
                     </div>
 
                     <div className="border-t border-line pt-3.5">
+                        <p className="text-[11px] font-medium text-faint">Оформление</p>
+                        <div className="mt-1.5 flex items-center gap-2">
+                            <span
+                                aria-hidden="true"
+                                className="size-3.5 rounded-full border border-black/15"
+                                style={{
+                                    backgroundColor: THEMES_META[room.theme ?? "light"].accent,
+                                }}
+                            />
+                            <span className="text-[13px] font-semibold text-ink">
+                                {THEMES_META[room.theme ?? "light"].title}
+                            </span>
+                        </div>
+                    </div>
+
+
+                    <div className="border-t border-line pt-3.5">
                         <p className="text-[11px] font-medium text-faint">Публичная ссылка</p>
                         <a
                             href={routes.roomShare(room.share_slug)}
@@ -167,6 +174,7 @@ export function RoomDetail({ room, isLoading, onBack }: Props) {
                         </a>
                     </div>
                 </aside>
+
                 {/* Правая колонка: версии */}
                 <section className="flex min-w-0 flex-col gap-4">
                     <div className="flex items-center justify-between gap-4">

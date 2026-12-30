@@ -200,8 +200,8 @@ func freezeRooms(ctx context.Context, tx pgx.Tx, userID string, maxRooms int) er
 func fitVersions(ctx context.Context, tx pgx.Tx, userID string, plan Plan) error {
 	const stmt = `WITH ranked AS (
 		SELECT av.id,
-		       ROW_NUMBER() OVER (ORDER BY av.position, av.id) AS slot_num,
-		       SUM(av.file_size_bytes) OVER (ORDER BY av.position, av.id) AS cumulative_bytes
+		       ROW_NUMBER() OVER (ORDER BY av.created_at, av.id) AS slot_num,
+		       SUM(av.file_size_bytes) OVER (ORDER BY av.created_at, av.id) AS cumulative_bytes
 		FROM rooms.audio_versions av
 		JOIN rooms.rooms r ON r.id = av.room_id
 		WHERE r.owner_id = $1 AND r.deleted_at IS NULL AND r.access_status = 'active'

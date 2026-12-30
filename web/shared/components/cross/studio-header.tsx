@@ -8,6 +8,8 @@ import { Wordmark as DesktopWordmark } from "@/shared/components/desktop/wordmar
 import { Wordmark as MobileWordmark } from "@/shared/components/mobile/wordmark";
 import { routes } from "@/shared/config/routes";
 import { useIsDesktop } from "@/shared/hooks/use-is-desktop";
+import { Button as DesktopButton } from "../desktop/button";
+import { Button as MobileButton } from "../mobile/button";
 
 export function StudioHeader() {
     const pathname = usePathname();
@@ -35,12 +37,15 @@ export function StudioHeader() {
                         )}
 
                         {!isSettingsPage && (
-                            <Link
-                                href={routes.settings()}
-                                className="inline-flex h-9 items-center gap-2 rounded-xl border border-line bg-panel px-3.5 text-[13px] font-semibold text-ink transition-colors hover:border-ink/30 hover:bg-panel-active/60"
-                            >
-                                <Settings className="size-4 text-faint" />
-                                <span>Настройки</span>
+                            <Link href={routes.settings()}>
+                                <DesktopButton
+                                    variant="ghost"
+                                    size="sm"
+                                    className="border border-line bg-panel/60"
+                                >
+                                    <Settings className="size-3.5 text-faint" />
+                                    <span>Настройки</span>
+                                </DesktopButton>
                             </Link>
                         )}
                     </div>
@@ -64,12 +69,15 @@ export function StudioHeader() {
                     )}
 
                     {!isSettingsPage && (
-                        <Link
-                            href={routes.settings()}
-                            aria-label="Настройки"
-                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl border border-line bg-panel text-ink transition-colors active:bg-panel-active/60"
-                        >
-                            <Settings className="size-4" />
+                        <Link href={routes.settings()} className="block">
+                            <MobileButton
+                                variant="ghost"
+                                size="md"
+                                className="h-11 w-full border border-line bg-panel/75 px-3 text-[13px] font-semibold text-ink"
+                            >
+                                <Settings className="size-4 shrink-0 text-faint" />
+                                <span className="truncate">Настройки</span>
+                            </MobileButton>
                         </Link>
                     )}
                 </div>

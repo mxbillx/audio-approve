@@ -42,6 +42,7 @@ type createRequest struct {
 	Title      string     `json:"title"`
 	AccessMode AccessMode `json:"access_mode"` // по умолчанию public
 	Password   string     `json:"password"`    // обязателен для access_mode = password
+	Theme      Theme      `json:"theme"`       // по умолчанию light
 }
 
 // create: валидация -> лимит комнат тарифа -> вставка. На Free вторую
@@ -67,6 +68,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ValidAccessMode(mode) {
 		httputil.Error(w, http.StatusBadRequest, "invalid_access_mode")
+		return
+	}
+	theme := req.Theme
+	if theme == "" {
+		theme = DefaultTheme
+	}
+	if !ValidTheme(theme) {
+		httputil.Error(w, http.StatusBadRequest, "invalid_theme")
 		return
 	}
 	var passwordHash string
@@ -116,6 +125,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		PlanTier:     sub.PlanTier,
 		AccessMode:   mode,
 		PasswordHash: passwordHash,
+		Theme:        theme,
 	})
 	switch {
 	case errors.Is(err, ErrLimitReached):
@@ -178,11 +188,12 @@ type updateRequest struct {
 	Title      *string     `json:"title"`
 	AccessMode *AccessMode `json:"access_mode"`
 	Password   *string     `json:"password"` // новый пароль; только для access_mode = password
+	Theme      *Theme      `json:"theme"`
 }
 
-// update меняет название, режим доступа и пароль. Пароль хранится только у
-// password-комнаты: перевести её на password без пароля нельзя, а при уходе
-// с него хеш сбрасывается.
+// update меняет название, режим доступа, пароль и оформление. Пароль хранится
+// только у password-комнаты: перевести её на password без пароля нельзя, а при
+// уходе с него хеш сбрасывается.
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	userID, ok := ownerID(w, r)
 	if !ok {
@@ -216,6 +227,14 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		mode = *req.AccessMode
 		patch.AccessMode = req.AccessMode
 	}
+	// Пустое оформление — как не переданное: комната остаётся в прежнем.
+	if req.Theme != nil && *req.Theme != "" {
+		if !ValidTheme(*req.Theme) {
+			httputil.Error(w, http.StatusBadRequest, "invalid_theme")
+			return
+		}
+		patch.Theme = req.Theme
+	}
 	switch {
 	case req.Password != nil && mode != ModePassword:
 		httputil.Error(w, http.StatusBadRequest, "password_not_required")
@@ -235,7 +254,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, http.StatusBadRequest, "password_required")
 		return
 	}
-	if patch.Title == nil && patch.AccessMode == nil && patch.PasswordHash == "" {
+	if patch.Title == nil && patch.AccessMode == nil && patch.Theme == nil && patch.PasswordHash == "" {
 		httputil.Error(w, http.StatusBadRequest, "empty_patch")
 		return
 	}

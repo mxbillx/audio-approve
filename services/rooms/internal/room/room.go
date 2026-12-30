@@ -34,6 +34,32 @@ func ValidAccessMode(mode AccessMode) bool {
 	return mode == ModePublic || mode == ModePassword || mode == ModePrivate
 }
 
+// Theme — оформление комнаты: палитра, в которой комната открывается по ссылке.
+type Theme string
+
+const (
+	ThemeLight    Theme = "light"
+	ThemeWarm     Theme = "warm"
+	ThemeSilver   Theme = "silver"
+	ThemeOlive    Theme = "olive"
+	ThemeDark     Theme = "dark"
+	ThemeMidnight Theme = "midnight"
+	ThemeNoir     Theme = "noir"
+	ThemeCrimson  Theme = "crimson"
+)
+
+// DefaultTheme — оформление новой комнаты, если в запросе его нет.
+const DefaultTheme = ThemeLight
+
+// ValidTheme сообщает, что оформление нам известно.
+func ValidTheme(theme Theme) bool {
+	switch theme {
+	case ThemeLight, ThemeWarm, ThemeSilver, ThemeOlive, ThemeDark, ThemeMidnight, ThemeNoir, ThemeCrimson:
+		return true
+	}
+	return false
+}
+
 // AccessStatus — доступна ли комната (версия) владельцу.
 type AccessStatus string
 
@@ -66,6 +92,7 @@ type Room struct {
 	AccessMode   AccessMode
 	PasswordHash string // bcrypt; наружу не отдаётся
 	AccessStatus AccessStatus
+	Theme        Theme
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
@@ -136,6 +163,7 @@ type Response struct {
 	PlanTier     subscription.Tier `json:"plan_tier"`
 	AccessMode   AccessMode        `json:"access_mode"`
 	AccessStatus AccessStatus      `json:"access_status"`
+	Theme        Theme             `json:"theme"`
 	CreatedAt    time.Time         `json:"created_at"`
 	UpdatedAt    time.Time         `json:"updated_at"`
 }
@@ -149,6 +177,7 @@ func NewResponse(rm Room) Response {
 		PlanTier:     rm.PlanTier,
 		AccessMode:   rm.AccessMode,
 		AccessStatus: rm.AccessStatus,
+		Theme:        rm.Theme,
 		CreatedAt:    rm.CreatedAt,
 		UpdatedAt:    rm.UpdatedAt,
 	}

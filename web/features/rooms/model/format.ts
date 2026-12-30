@@ -8,6 +8,15 @@ export function formatDuration(ms: number | null): string {
     return `${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
 }
 
+export function formatTimeSec(sec: number): string {
+    if (!Number.isFinite(sec) || sec <= 0) return "00:00";
+    const total = Math.floor(sec);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+
 export function formatFileSize(bytes: number): string {
     if (bytes <= 0) return "0 Б";
     const mb = bytes / (1024 * 1024);

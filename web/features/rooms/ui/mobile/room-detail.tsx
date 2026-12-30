@@ -16,15 +16,12 @@ import { Button } from "@/shared/components/mobile/button";
 import { AudioEmptyIconMobile } from "@/shared/components/mobile/audio-empty-icon";
 import { UploadVersionSheet } from "@/shared/components/mobile/upload-version-sheet";
 import { buildAbsoluteUrl, routes } from "@/shared/config/routes";
-import { appTextMobile } from "@/shared/styles/typography";
 import type { RoomDetail as RoomDetailType } from "../../api/contracts";
 import {
-    formatDuration,
-    formatFileSize,
-    PROCESSING_META,
     ROOM_ACCESS_LABELS,
 } from "../../model/format";
 import { VersionsList } from "@/features/versions/ui/versions-list";
+import { THEMES_META } from "@/shared/config/themes";
 
 type Props = {
     room: RoomDetailType | null;
@@ -161,6 +158,23 @@ export function RoomDetail({ room, isLoading, onBack }: Props) {
                 </div>
 
                 <div className="border-t border-line pt-4">
+                    <p className="text-[11px] font-medium text-faint">Оформление</p>
+                    <div className="mt-1.5 flex items-center gap-2">
+                        <span
+                            aria-hidden="true"
+                            className="size-3.5 rounded-full border border-black/15"
+                            style={{
+                                backgroundColor: THEMES_META[room.theme ?? "light"].accent,
+                            }}
+                        />
+                        <span className="text-[13px] font-semibold text-ink">
+                            {THEMES_META[room.theme ?? "light"].title}
+                        </span>
+                    </div>
+                </div>
+
+
+                <div className="border-t border-line pt-4">
                     <p className="text-[11px] font-medium text-faint">Публичная ссылка</p>
                     <Link
                         href={routes.roomShare(room.share_slug)}
@@ -171,6 +185,7 @@ export function RoomDetail({ room, isLoading, onBack }: Props) {
                     </Link>
                 </div>
             </section>
+
             {/* Секция «Версии */}
             <section className="flex flex-col gap-3.5">
                 <div className="flex items-center justify-between gap-2">

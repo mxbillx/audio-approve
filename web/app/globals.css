@@ -30,16 +30,16 @@
   --status-rejected-bg: #FCE9ED;
   --status-rejected-ink: #97354A;
 
-  /* Светлый плеер */
-  --player: #F2F4F8;
+  /* Светлый плеер — глубокий матовый индиго без «маркерного» эффекта */
+  --player: #F1F3F7;
   --player-input: #FFFFFF;
-  --player-stroke: #CCD4E2;
-  --marker-muted: #758299;
-  --player-badge: #E1E8FA;
+  --player-stroke: #B4BECE;
+  --marker-muted: #6C788E;
+  --player-badge: #E2E8F5;
   --player-text: #151923;
   --player-muted: #596578;
   --player-label: #505A6B;
-  --play-bg: #2349D8;
+  --play-bg: #29489E;
   --play-ink: #FFFFFF;
 
   --decorative: #677EEF;
@@ -48,49 +48,53 @@
 }
 
 [data-theme="warm"] {
-  /* Тёплая бумажная тема */
+  /* Тёплая бумажная тема — чистая и контрастная */
   --bg: #FAF7F2;
-  --panel: #EFEAE3;
-  --panel-active: #F1DACA;
-  --line: #E3DBD0;
+  --panel: #F2EDE4;
+  --panel-active: #EADFD0;
+  --line: #E0D7C9;
 
-  --ink: #211D19;
-  --faint: #625A51;
-  --nav-muted: #504A43;
+  --ink: #1D1916;
+  --faint: #5E564D;
+  --nav-muted: #4A443D;
   --brand: #036396;
-  --terracotta: #995033;
-  --reply: #844726;
-  --time-active: #783817;
+  --terracotta: #8F472A;
+  --reply: #7D4020;
+  --time-active: #733414;
 
-  --accent: #FFA77A;
-  --accent-ink: #291C16;
+  /* Более плотный и сочный кораллово-терракотовый акцент для кнопок */
+  --accent: #C85A2B;
+  --accent-ink: #FAF7F2;
 
-  --status-open-bg: #EFEAE3;
-  --status-open-ink: #5C5146;
-  --status-progress-bg: #F8E9CB;
-  --status-progress-ink: #754C09;
-  --status-resolved-bg: #E1EEE5;
-  --status-resolved-ink: #305C42;
-  --status-hold-bg: #E6E8EE;
-  --status-hold-ink: #454E63;
-  --status-rejected-bg: #F4DFDC;
-  --status-rejected-ink: #7D362C;
+  --status-open-bg: #EBE4D8;
+  --status-open-ink: #52483E;
+  --status-progress-bg: #F6E5C3;
+  --status-progress-ink: #6E4606;
+  --status-resolved-bg: #DCECE1;
+  --status-resolved-ink: #27523A;
+  --status-hold-bg: #E2E5EC;
+  --status-hold-ink: #3E475C;
+  --status-rejected-bg: #F2DBD8;
+  --status-rejected-ink: #753026;
 
   /* Тёмный плеер */
-  --player: #231F1C;
-  --player-input: #322A24;
-  --player-stroke: #605044;
-  --marker-muted: #605044;
-  --player-badge: #51372A;
-  --player-text: #FFE1D0;
+  --player: #211D1A;
+  --player-input: #302822;
+  --player-stroke: #635246;
+  --marker-muted: #635246;
+  --player-badge: #523628;
+  --player-text: #FFE4D4;
   --player-muted: #C9BAAC;
-  --player-label: #D5C5B7;
+  --player-label: #D6C7B9;
   --play-bg: #F8EDE5;
-  --play-ink: #2E241D;
+  --play-ink: #2B211A;
 
-  --decorative: #B66E58;
-  --decorative-accent: #F58860;
-  --decorative-muted: #D7CCB3;
+  /* Более контрастные декоративные цвета для лого и ссылок на светлом фоне */
+  --decorative: #9E523A;
+  /* Средние палочки волны — более сочный терракотовый оттенок */
+  --decorative-accent: #C85A2B;
+  /* Центральные пики волны, ссылки (/s/...) и «РАБОЧЕЕ ПРОСТРАНСТВО» */
+  --decorative-muted: #CBBBA0;
 }
 
 [data-theme="silver"] {
@@ -140,49 +144,51 @@
 }
 
 [data-theme="dark"] {
-  /* Тёмная студийная тема */
+  /* Тёмная студийная тема: глубокий графит + матовый студийный изумруд */
   --bg: #0D0F12;
-  --panel: #16191F;
-  --panel-active: #232730;
-  --line: #232730;
+  --panel: #15181E;
+  --panel-active: #1E232B;
+  --line: #242933;
 
   --ink: #F3F4F6;
-  --faint: #8E95A2;
+  --faint: #8B93A1;
   --nav-muted: #9CA3AF;
-  --brand: #DDFC74;
-  --terracotta: #A3B18A;
-  --reply: #DDFC74;
-  --time-active: #DDFC74;
+  --brand: #34D399;
+  --terracotta: #6EE7B7;
+  --reply: #34D399;
+  --time-active: #6EE7B7;
 
-  --accent: #DDFC74;
-  --accent-ink: #121510;
+  /* Глубокий хвойный изумруд — спокойный, с четким контрастом для белого текста */
+  --accent: #0D7A56;
+  --accent-ink: #FFFFFF;
 
-  --status-open-bg: #262520;
-  --status-open-ink: #EAB308;
-  --status-progress-bg: #241F31;
-  --status-progress-ink: #A78BFA;
-  --status-resolved-bg: #172B22;
+  --status-open-bg: #1F242D;
+  --status-open-ink: #9CA3AF;
+  --status-progress-bg: #262033;
+  --status-progress-ink: #C4B5FD;
+  --status-resolved-bg: #132A22;
   --status-resolved-ink: #34D399;
-  --status-hold-bg: #1E2530;
-  --status-hold-ink: #93C5FD;
-  --status-rejected-bg: #311B1E;
+  --status-hold-bg: #292218;
+  --status-hold-ink: #FBBF24;
+  --status-rejected-bg: #301A1E;
   --status-rejected-ink: #F87171;
 
   /* Плеер в тёмной теме */
-  --player: #16191F;
-  --player-input: #1E222A;
+  --player: #14171D;
+  --player-input: #1C2028;
   --player-stroke: #2E3440;
-  --marker-muted: #8E95A2;
-  --player-badge: #262B35;
+  --marker-muted: #8B93A1;
+  --player-badge: #222732;
   --player-text: #F3F4F6;
-  --player-muted: #8E95A2;
+  --player-muted: #8B93A1;
   --player-label: #9CA3AF;
-  --play-bg: #DDFC74;
-  --play-ink: #121510;
+  --play-bg: #0D7A56;
+  --play-ink: #FFFFFF;
 
-  --decorative: #818CF8;
-  --decorative-accent: #818CF8;
-  --decorative-muted: #4B5563;
+  /* Декоративная волна и ссылки в единой изумрудной гамме */
+  --decorative: #1F7A5C;
+  --decorative-accent: #34D399;
+  --decorative-muted: #2B3638;
 }
 
 @theme inline {
@@ -365,53 +371,55 @@
   --play-bg: #F59E0B;
   --play-ink: #171108;
 
-  --decorative: #D97706;
+  --decorative: #A86416;
   --decorative-accent: #F59E0B;
   --decorative-muted: #453C33;
 }
 
 [data-theme="crimson"] {
-  /* Эфир (On Air): тёмный графит + коралловый рубин */
-  --bg: #110F12;
-  --panel: #1A161B;
-  --panel-active: #272028;
-  --line: #2B232D;
+  /* Эфир (On Air): спокойный студийный графит + приглушённый коралловый рубин */
+  --bg: #121113;
+  --panel: #19181B;
+  --panel-active: #232025;
+  --line: #28252B;
 
-  --ink: #F6F2F7;
-  --faint: #988D9C;
-  --nav-muted: #AEA3B2;
-  --brand: #FB7185;
-  --terracotta: #FDA4AF;
-  --reply: #FB7185;
-  --time-active: #FDA4AF;
+  --ink: #F2EFF3;
+  --faint: #8F8994;
+  --nav-muted: #A69FAB;
+  --brand: #E27A88;
+  --terracotta: #D98A95;
+  --reply: #E27A88;
+  --time-active: #E896A1;
 
-  --accent: #F43F5E;
+  /* Более мягкий, матовый коралловый рубин без «кислоты» */
+  --accent: #DC5568;
   --accent-ink: #FFFFFF;
 
-  --status-open-bg: #241F26;
-  --status-open-ink: #B4A8B8;
-  --status-progress-bg: #2B1D36;
-  --status-progress-ink: #D8B4FE;
-  --status-resolved-bg: #162922;
-  --status-resolved-ink: #34D399;
-  --status-hold-bg: #1D2330;
-  --status-hold-ink: #93C5FD;
-  --status-rejected-bg: #381820;
-  --status-rejected-ink: #FDA4AF;
+  --status-open-bg: #222025;
+  --status-open-ink: #ABA4B0;
+  --status-progress-bg: #2A2130;
+  --status-progress-ink: #CFAEE8;
+  --status-resolved-bg: #172620;
+  --status-resolved-ink: #4CC393;
+  --status-hold-bg: #1C222D;
+  --status-hold-ink: #8DB8EB;
+  --status-rejected-bg: #301B20;
+  --status-rejected-ink: #E896A1;
 
   /* Студийный плеер */
-  --player: #171418;
-  --player-input: #221D24;
-  --player-stroke: #3B313E;
-  --marker-muted: #8E8292;
-  --player-badge: #2D2530;
-  --player-text: #F6F2F7;
-  --player-muted: #988D9C;
-  --player-label: #B5AAB9;
-  --play-bg: #F43F5E;
+  --player: #161518;
+  --player-input: #201E23;
+  --player-stroke: #36323B;
+  --marker-muted: #847E8A;
+  --player-badge: #2B2226;
+  --player-text: #F2EFF3;
+  --player-muted: #8F8994;
+  --player-label: #AEA8B3;
+  --play-bg: #DC5568;
   --play-ink: #FFFFFF;
 
-  --decorative: #E11D48;
-  --decorative-accent: #FB7185;
-  --decorative-muted: #443847;
+  /* Приглушённая волна без перегруза красным */
+  --decorative: #9E4754;
+  --decorative-accent: #DC5568;
+  --decorative-muted: #3A353F;
 }

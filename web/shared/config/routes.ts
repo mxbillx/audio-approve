@@ -5,7 +5,7 @@ export const routes = {
     roomCreate: () => "/rooms/new",
     roomDetail: (roomId: string) => `/rooms/${encodeURIComponent(roomId)}`,
     roomEdit: (roomId: string) => `/rooms/${encodeURIComponent(roomId)}/edit`,
-    roomShare: (slug: string) => `/rooms/s/${encodeURIComponent(slug)}`,
+    roomShare: (slug: string) => `/s/${encodeURIComponent(slug)}`,
     settings: () => '/settings'
 } as const;
 

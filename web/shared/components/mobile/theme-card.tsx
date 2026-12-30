@@ -2,23 +2,39 @@
 
 import { Check } from "lucide-react";
 import { THEMES_META } from "@/shared/config/themes";
-import { AppTheme, useSettingsStore } from "@/features/settings/model/use-settings-store";
+import {
+    AppTheme,
+    useSettingsStore,
+} from "@/features/settings/model/use-settings-store";
 
 type Props = {
     id: AppTheme;
+    selected?: boolean;
+    disabled?: boolean;
+    onSelect?: (id: AppTheme) => void;
 };
 
-export function ThemeCard({ id }: Props) {
-    const active = useSettingsStore((s) => s.theme === id);
-    const setTheme = useSettingsStore((s) => s.setTheme);
+export function ThemeCard({ id, selected, disabled = false, onSelect }: Props) {
+    const storeActive = useSettingsStore((s) => s.theme === id);
+    const storeSetTheme = useSettingsStore((s) => s.setTheme);
 
-    const { title, subtitle, icon: Icon, bg, accent } = THEMES_META[id];
+    const active = selected !== undefined ? selected : storeActive;
+    const handleClick = () => {
+        if (onSelect) {
+            onSelect(id);
+        } else {
+            storeSetTheme(id);
+        }
+    };
+
+    const { title, subtitle, icon: Icon, accent } = THEMES_META[id];
 
     return (
         <button
             type="button"
-            onClick={() => setTheme(id)}
-            className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all active:scale-[0.98] ${active ? "border-ink bg-panel" : "border-line bg-panel/50 text-faint"
+            disabled={disabled}
+            onClick={handleClick}
+            className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all active:scale-[0.98] disabled:opacity-50 ${active ? "border-ink bg-panel" : "border-line bg-panel/50 text-faint"
                 }`}
         >
             <div className="flex w-full items-center justify-between">
@@ -26,24 +42,15 @@ export function ThemeCard({ id }: Props) {
                     <Icon className="size-3.5" />
                 </span>
 
-                <div className="flex items-center gap-1.5">
-                    <span className="flex items-center -space-x-1" aria-hidden="true">
-                        <span
-                            className="size-3 rounded-full border border-black/15"
-                            style={{ backgroundColor: bg }}
-                        />
-                        <span
-                            className="size-3 rounded-full border border-black/15"
-                            style={{ backgroundColor: accent }}
-                        />
-                    </span>
-
+                <span
+                    aria-hidden="true"
+                    className="flex size-4 items-center justify-center rounded-full border border-black/15"
+                    style={{ backgroundColor: accent }}
+                >
                     {active && (
-                        <span className="flex size-4 items-center justify-center rounded-full bg-accent text-accent-ink">
-                            <Check className="size-2.5 stroke-[3]" />
-                        </span>
+                        <Check className="size-2.5 stroke-[3] text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]" />
                     )}
-                </div>
+                </span>
             </div>
 
             <p className="mt-2.5 text-[13px] font-bold leading-tight text-ink">{title}</p>
@@ -53,3 +60,4 @@ export function ThemeCard({ id }: Props) {
         </button>
     );
 }
+
